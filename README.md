@@ -1,212 +1,108 @@
 # EviForge
 
-EviForge is a local-first DFIR platform for authorized investigations:
-- FastAPI API + web UI
-- Forensic module pipeline (inventory, strings, timeline, triage, pcap, evtx, yara, etc.)
-- Chain-of-custody logging and audit logging
-- New native desktop interface (`PySide6/Qt`) with Wireshark-style workflow
+A forensics workspace that stays on your own machine.
 
-## Safety and Scope
+Give it a packet capture, a log or a disk image. It keeps a verified copy, writes down who touched it and when, and runs the analysis on the copy.
 
-- Authorized defensive/forensic use only.
-- No offensive features (no stealth/persistence/exploitation).
-- Evidence is copied into the vault and treated read-only.
-- Offline-first; no telemetry or cloud upload.
+![Three pieces of evidence in a case, each with its hash](docs/evidence.png)
 
-## What Was Fixed/Completed
+## What it does
 
-- Fixed `/web/admin` crash caused by stale audit-log field names.
-- Added real dashboard stats endpoint (`/api/cases/stats/overview`) and wired web dashboard cards.
-- Added resilient job execution mode:
-  - `EVIFORGE_JOB_EXECUTION=queue` (strict Redis/RQ)
-  - `EVIFORGE_JOB_EXECUTION=inline` (runs jobs in-process)
-  - `EVIFORGE_JOB_EXECUTION=auto` (queue first, fallback inline)
-- Added native desktop app with:
-  - Toolbar actions: Open Case, Import Evidence, Run Analysis, Export Results, Settings/Profiles
-  - Left panel: cases, evidence, modules, jobs
-  - Center panel: artifact/event table
-  - Right panel: structured JSON details
-  - Search/filter bar for fast triage
-- Included OSINT API router in app wiring (was present in code but not mounted).
-- Modernized deprecations:
-  - Pydantic `ConfigDict(from_attributes=True)`
-  - timezone-aware UTC timestamps
-- Added `python -m eviforge.cli` execution guard.
-- Added regression/feature tests for admin page, stats, inline jobs, and desktop backend.
+- **Looks after the evidence.** Every file is hashed with MD5 and SHA-256, copied, then hashed again. If the two do not match, the copy is thrown away.
+- **Remembers what happened.** Each custody entry contains the hash of the entry before it, so a changed line breaks the chain.
+- **Runs the first steps for you.** Pick one of the 16 modules below, or run the whole set in one click.
+- **Works offline.** No telemetry and no uploads.
 
-## Quickstart (Local venv)
+![Twelve finished analysis jobs for the case](docs/jobs.png)
+
+## Start it
+
+You need Python 3.11 or newer.
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -e ".[test,desktop]"
+git clone https://github.com/xxxxxxxxxx8/EviForGe.git
+cd EviForGe
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -e .
+EVIFORGE_ADMIN_PASSWORD='pick your own' eviforge api
 ```
 
-Run tests:
-```bash
-pytest -q
-```
+Open <http://127.0.0.1:8000/web> and log in as `admin`. The first page asks you to confirm that you are allowed to examine the evidence.
 
-Run API server:
-```bash
-eviforge api
-```
+If you would rather use Docker, copy `.env.example` to `.env`, set the password there, and run `docker compose up -d --build`.
 
-If port `8000` is already in use, run on another port:
-```bash
-eviforge api --port 8001
-```
+There is also a desktop version: `pip install -e '.[desktop]'`, then `eviforge-desktop`.
 
-Install/repair optional DFIR dependencies:
-```bash
-bash scripts/install_dfir_dependencies.sh
-bash scripts/install_dfir_dependencies.sh --apply
-```
+## Modules
 
-Open:
-- Web UI: `http://127.0.0.1:8000/web`
-- API docs: `http://127.0.0.1:8000/api/docs`
-- Root path: `http://127.0.0.1:8000/` (redirects to `/web`)
-- Admin tools panel: login as admin and open `/web/admin` to see all detected tools and registered forensic modules.
-- OSINT tool tracker: open `/web/osint` for case-linked action tracking (provider/type/status/attachments).
-- OSINT runtime toolkit panel: `/web/osint` now includes local OSINT/DNS/HTTP tool availability graph + searchable table.
-- FaceCheck integration is API-gated:
-  - Hidden by default unless API config + probe succeeds.
-  - Configure with `EVIFORGE_ENABLE_FACECHECK_SERVICE=1`, `EVIFORGE_FACECHECK_API_URL`, `EVIFORGE_FACECHECK_API_KEY`.
-- Command palette is docked on the left workflow side (open with `Ctrl/Cmd+K`).
+| Module | What it gives you | Extra tool |
+|---|---|---|
+| `inventory` | Every file, with its size and dates | |
+| `verify` | Proof that the evidence still matches its hashes | |
+| `strings` | Readable text hidden in binary files | |
+| `timeline` | File dates in the order they happened | |
+| `triage` | File type and entropy, to spot packed or encrypted files | |
+| `yara` | Matches against the rules in `rules/yara` | |
+| `pcap` | DNS, HTTP and TLS traffic, and who talked to whom | `tshark` |
+| `evtx` | Windows event logs | |
+| `registry` | Windows registry hives | |
+| `browser` | Chrome and Firefox history | |
+| `email` | Messages from EML and MBOX files | |
+| `exif` | Metadata inside pictures and documents | `exiftool` |
+| `carve` | Files recovered from raw data | `foremost` |
+| `bulk` | Emails, addresses and card numbers in raw data | `bulk_extractor` |
+| `parse_text` | Text from office documents | Apache Tika |
+| `report` | One HTML page that sums up the case | |
 
-Local admin login (panel):
-```bash
-cp .env.example .env
-eviforge api
-```
-- Default local credentials from `.env.example`: `admin / admin`
-- `.env` is loaded automatically on startup.
-- Existing `admin` users are auto-reconciled to admin role/password from env (`EVIFORGE_ENFORCE_ENV_ADMIN=1`, default).
-- If you prefer first-run setup from the browser, set `EVIFORGE_SETUP_ENABLED=1` for local dev or `EVIFORGE_SETUP_TOKEN=<long random token>` for a deployed instance, then open `/web/setup`.
+`eviforge doctor` tells you which of the extra tools it can find. A module without its tool says so, and the rest keep working.
 
-## Repository Cleanup
+## Settings
 
-Dry-run cleanup of local/runtime artifacts:
-```bash
-bash scripts/clean_repo_artifacts.sh
-```
+EviForge reads environment variables, or a `.env` file in the folder you start it from.
 
-Apply cleanup:
-```bash
-bash scripts/clean_repo_artifacts.sh --apply
-```
+| Variable | Default | Meaning |
+|---|---|---|
+| `EVIFORGE_ADMIN_PASSWORD` | none | Password of the first admin account |
+| `EVIFORGE_SECRET_KEY` | made on first start | Signs the logins. Kept in `secret.key` in the data folder |
+| `EVIFORGE_DATA_DIR` | `./.eviforge` | Where the database and the evidence live |
+| `EVIFORGE_BIND_HOST` | `127.0.0.1` | Change it only if other computers must reach the app |
+| `EVIFORGE_JOB_EXECUTION` | `auto` | `inline` runs jobs in the app, `queue` sends them to Redis workers |
 
-This cleanup intentionally preserves tracked project assets and non-targets such as:
-- `.venv/`
-- `verify_expansion.py`
+The full list is in [`.env.example`](.env.example). To put it on a server, use [`docker-compose.prod.yml`](docker-compose.prod.yml), which adds HTTPS and refuses to start without real passwords.
 
-## Desktop UI
+## API
 
-Start desktop app:
-```bash
-eviforge-desktop
-```
-
-Desktop workflow:
-1. Open/import evidence from the top toolbar.
-2. Use the Wireshark-style filter bar (`preset + query + apply/clear`).
-3. Select cases/evidence/modules/jobs from the searchable sidebar.
-4. Run modules from the Module Runner drawer (`Run Selected` with per-module progress).
-   - Use `Run All Loaded` in Admin -> Module Orchestrator to queue every available module for the selected case.
-5. On Case Details -> Jobs tab, use `Run Core Pipeline` to queue a recommended baseline sequence (`inventory`, `verify`, `strings`, `timeline`, `triage`, `yara`, `pcap`, `report`) for fast triage.
-5. Inspect rows in the center sortable table and analyze details on the right tabs (`Decoded`, `Raw`, `Metadata`).
-6. Export filtered rows to JSON/CSV from the toolbar.
-
-Web dashboard extras:
-- `Export Snapshot` creates a local JSON report of current cases/stats/tools/services.
-- Hero terminal panel can be closed/reopened (button now works and preference is remembered).
-
-Desktop defaults are saved in `EVIFORGE_DATA_DIR/desktop_profiles.json`.
-
-## Docker Quickstart
+Everything the web page does goes through the API, so you can script it. The documentation is at <http://127.0.0.1:8000/api/docs> while the app runs.
 
 ```bash
-cp .env.example .env
-# set EVIFORGE_ADMIN_PASSWORD and EVIFORGE_SECRET_KEY
-sudo docker compose up -d --build
+API=http://127.0.0.1:8000/api
+TOKEN=$(curl -s $API/auth/token -d username=admin --data-urlencode "password=$EVIFORGE_ADMIN_PASSWORD" | jq -r .access_token)
+CASE=$(curl -s $API/cases -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "Night traffic"}' | jq -r .id)
+curl -s $API/cases/$CASE/evidence/upload -H "Authorization: Bearer $TOKEN" -F file=@capture.pcap
 ```
 
-Optional first-run web setup:
+## Work on the code
+
 ```bash
-# keep EVIFORGE_SECRET_KEY set
-# set EVIFORGE_SETUP_TOKEN to a long random value
-sudo docker compose up -d --build
-```
-Then open `/web/setup`, enter the same setup token once, and create the first owner account.
-
-If you want strict queue mode in containers, keep:
-```bash
-EVIFORGE_JOB_EXECUTION=queue
+pip install -e '.[test]'
+pytest
 ```
 
-## Vercel Deployment
+| Folder | What is in it |
+|---|---|
+| `src/eviforge/api` | Web pages and API |
+| `src/eviforge/core` | Cases, evidence, custody, accounts |
+| `src/eviforge/modules` | One file per module |
+| `src/eviforge/ui` | Desktop app |
+| `rules/yara` | YARA rules. Add your own here |
 
-This repo now includes a Vercel-compatible FastAPI entrypoint at [`index.py`](./index.py) and a Vercel-specific install path in [`vercel.json`](./vercel.json).
+## Good reading
 
-Recommended environment variables for Vercel:
-- `EVIFORGE_SECRET_KEY`
-- `EVIFORGE_ADMIN_PASSWORD`
-- `EVIFORGE_SETUP_TOKEN` (optional; enables secure first-run account creation from `/web/setup`)
-- `EVIFORGE_DATABASE_URL` (recommended for persistent storage; otherwise Vercel defaults to ephemeral SQLite under `/tmp/eviforge`)
-- `EVIFORGE_REDIS_URL` (optional; jobs default to inline execution on Vercel if not set)
+- [NIST SP 800-86](https://csrc.nist.gov/pubs/sp/800/86/final), how forensics fits into incident response
+- [RFC 3227](https://www.rfc-editor.org/rfc/rfc3227), what to collect first and how to keep it
+- [Writing YARA rules](https://yara.readthedocs.io/)
+- [`tshark` manual](https://www.wireshark.org/docs/man-pages/tshark.html)
+- [MITRE ATT&CK](https://attack.mitre.org/), names for what you find
 
-Deployment notes:
-- The web/API runtime installs from `requirements-vercel.txt`, not the full local DFIR dependency set.
-- Vercel uses `/tmp/eviforge` by default for writable runtime storage.
-- If you do not set `EVIFORGE_ADMIN_PASSWORD`, you can still initialize the first account by setting `EVIFORGE_SETUP_TOKEN`, redeploying, and completing `/web/setup`.
-- Heavy/local-only files are excluded from the serverless bundle via `vercel.json`.
-- Optional forensic integrations like YARA, EVTX, Registry parsing, `tshark`, and desktop UI are still intended for local/docker environments.
-
-## Environment Notes
-
-Common variables:
-- `EVIFORGE_DATA_DIR` (default `./.eviforge`)
-- `EVIFORGE_VAULT_DIR` (default `<data_dir>/vault`)
-- `EVIFORGE_DATABASE_URL`
-- `EVIFORGE_REDIS_URL`
-- `EVIFORGE_JOB_EXECUTION` (`auto|inline|queue`)
-- `EVIFORGE_ENABLE_FACECHECK_SERVICE` (`0|1`)
-- `EVIFORGE_FACECHECK_API_URL`
-- `EVIFORGE_FACECHECK_API_KEY`
-
-## Example API Workflow (Import -> Analyze -> Filter -> Export)
-
-1. Login: `POST /api/auth/token`
-2. Acknowledge authorization: `POST /api/auth/ack`
-3. Create case: `POST /api/cases`
-4. Upload evidence: `POST /api/cases/{case_id}/evidence/upload`
-5. Run module: `POST /api/cases/{case_id}/jobs`
-6. Track job: `GET /api/jobs/{job_id}`
-7. Browse artifacts:
-   - `GET /api/cases/{case_id}/artifacts/tree`
-   - `GET /api/cases/{case_id}/artifacts/file?path=...`
-8. Export by downloading artifact files (`/api/artifacts/{case_id}/{path}`) or via desktop export.
-
-## Changelog (Current Pass)
-
-- Added desktop app and backend service layer.
-- Fixed admin/audit route regression.
-- Added case overview stats API and dashboard wiring.
-- Added robust inline job fallback mode.
-- Added tests:
-  - `tests/test_web_admin.py`
-  - `tests/test_cases_stats.py`
-  - `tests/test_jobs_inline_execution.py`
-  - `tests/test_desktop_backend.py`
-
-## OS Support
-
-- API/web: Linux/macOS/Windows (Python 3.11+).
-- Desktop app: `PySide6` required (`pip install -e ".[desktop]"`).
-- Some modules depend on optional external tools (`tshark`, `exiftool`, `yara`, `bulk_extractor`, `foremost`).
-
-## Runtime Notes
-
-- Stop `eviforge api` with `Ctrl+C` (SIGINT) for normal shutdown.
-- A `core dumped` message often indicates `SIGQUIT` (`Ctrl+\`) or shell job-control signal, not necessarily an application bug.
+Use it only on systems and data you are allowed to examine. [SECURITY.md](SECURITY.md) explains what this project will not do.
