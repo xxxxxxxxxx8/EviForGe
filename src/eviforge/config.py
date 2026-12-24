@@ -17,6 +17,12 @@ class Settings:
     bind_host: str
     bind_port: int
 
+    @property
+    def address(self) -> str:
+        """Where a browser on this computer finds the server."""
+        host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(self.bind_host, self.bind_host)
+        return f"http://[{host}]:{self.bind_port}" if ":" in host else f"http://{host}:{self.bind_port}"
+
 
 def _running_on_vercel() -> bool:
     return os.getenv("VERCEL") == "1" or bool(os.getenv("VERCEL_ENV"))
@@ -54,23 +60,27 @@ def _load_dotenv() -> None:
         os.environ[key] = value
 
 
+def _port() -> int:
+    chosen = os.getenv("EVIFORGE_BIND_PORT", "").strip() or "8000"
+    if not chosen.isdecimal() or not 0 < int(chosen) < 65536:
+        raise ValueError(f"EVIFORGE_BIND_PORT has to be a number from 1 to 65535, not {chosen!r}")
+    return int(chosen)
+
+
+def _folder(name: str, default: str | Path) -> Path:
+    return Path(os.getenv(name) or default).expanduser().resolve()
+
+
 def load_settings() -> Settings:
     _load_dotenv()
 
-    default_data_dir = "/tmp/eviforge" if _running_on_vercel() else "./.eviforge"
-    data_dir = Path(os.getenv("EVIFORGE_DATA_DIR", default_data_dir)).resolve()
-    vault_dir = Path(os.getenv("EVIFORGE_VAULT_DIR", str(data_dir / "vault"))).resolve()
-    database_url = os.getenv("EVIFORGE_DATABASE_URL", f"sqlite:///{(data_dir / 'eviforge.db').as_posix()}")
-    redis_url = os.getenv("EVIFORGE_REDIS_URL", "redis://redis:6379/0")
-
-    bind_host = os.getenv("EVIFORGE_BIND_HOST", "127.0.0.1")
-    bind_port = int(os.getenv("EVIFORGE_BIND_PORT", "8000"))
-
+    data_dir = _folder("EVIFORGE_DATA_DIR", "/tmp/eviforge" if _running_on_vercel() else "./.eviforge")
     return Settings(
         data_dir=data_dir,
-        vault_dir=vault_dir,
-        database_url=database_url,
-        redis_url=redis_url,
-        bind_host=bind_host,
-        bind_port=bind_port,
+        vault_dir=_folder("EVIFORGE_VAULT_DIR", data_dir / "vault"),
+        database_url=os.getenv("EVIFORGE_DATABASE_URL") or f"sqlite:///{(data_dir / 'eviforge.db').as_posix()}",
+        # Empty means that there is no Redis. Only a name that somebody chose is worth asking the network about.
+        redis_url=os.getenv("EVIFORGE_REDIS_URL", "").strip(),
+        bind_host=os.getenv("EVIFORGE_BIND_HOST") or "127.0.0.1",
+        bind_port=_port(),
     )
