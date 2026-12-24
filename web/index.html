@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EviForge, a forensics workspace in your browser</title>
+  <meta name="description" content="Open a sample case, run the modules and add your own files. Nothing leaves your computer.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><g fill='none' stroke='%232ce5a7' stroke-width='2' stroke-linecap='round'><circle cx='6.5' cy='6.5' r='4.5'/><path d='M10 10l4.5 4.5'/></g></svg>">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="page.js"></script>
+</head>
+<body>
+  <p id="note">
+    <span class="usual">This is EviForge itself, running inside your tab. Files you add stay on your computer.</span>
+    <span class="out">Want back in? Name and password are both <b>demo</b>.</span>
+    <a href="https://github.com/xxxxxxxxxx8/EviForGe">Read the code</a>
+  </p>
+  <main id="start">
+    <h1>Opening the case</h1>
+    <div class="thread"></div>
+    <p id="step" role="status">Fetching Python and its libraries</p>
+    <noscript>The demo runs in JavaScript and WebAssembly, so please allow scripts for this page.</noscript>
+  </main>
+  <iframe title="EviForge" hidden></iframe>
+</body>
+</html>

@@ -1,0 +1,41 @@
+:root {
+  color-scheme: dark;
+  --ground: #040a10;
+  --panel: #0a1a28;
+  --text: #dcebf5;
+  --soft: #8fa9bd;
+  --mint: #2ce5a7;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+  color: var(--text);
+  font: 1rem/1.5 'IBM Plex Sans', 'Segoe UI', 'DejaVu Sans', sans-serif;
+}
+
+a { color: var(--mint); text-underline-offset: .2em; }
+:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
+
+#note { margin: 0; padding: .45rem 1.25rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1.5rem; background: var(--panel); font-size: .875rem; }
+#note .out, .signed-out #note .usual { display: none; }
+.signed-out #note .out { display: inline; }
+
+#start { margin: auto; padding: 1.5rem; width: min(30rem, 100%); }
+h1 { margin: 0; font-size: 2.25rem; font-weight: 600; line-height: 1.15; letter-spacing: -.02em; }
+#step { margin: 0; min-height: 3em; color: var(--soft); }
+
+.thread { height: 3px; margin: 1.25rem 0; border-radius: 3px; background: linear-gradient(90deg, transparent, var(--mint), transparent) 0 0 / 40% 100% no-repeat var(--panel); animation: search 1.6s ease-in-out infinite alternate; }
+.failed .thread { animation: none; background: #ff6b86; }
+.failed #step { color: var(--text); }
+
+iframe { flex: 1; width: 100%; border: 0; }
+
+@keyframes search { to { background-position: 100% 0; } }
+@media (prefers-reduced-motion: reduce) { .thread { animation-duration: 6s; } }
