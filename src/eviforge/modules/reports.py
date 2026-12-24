@@ -122,7 +122,8 @@ REPORT_TEMPLATE = Template(
   </ul>
 </body>
 </html>
-"""
+""",
+    autoescape=True,
 )
 
 

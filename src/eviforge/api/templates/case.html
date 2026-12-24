@@ -543,7 +543,7 @@
             return;
         }
         sel.innerHTML = ['<option value="" selected>Select evidence…</option>'].concat(
-            items.map(ev => `<option value="${ev.id}">${ev.filename} (${ev.id.substring(0, 8)})</option>`)
+            items.map(ev => `<option value="${ev.id}">${escapeHtml(ev.filename)} (${ev.id.substring(0, 8)})</option>`)
         ).join('');
         onModuleSelectionChanged();
     }
@@ -771,9 +771,9 @@
         }
         tbody.innerHTML = iocs.map(i => `
             <tr>
-                <td><span class="badge badge-info">${i.type}</span></td>
-                <td class="text-mono text-sm">${i.value}</td>
-                <td class="text-sm">${i.confidence}</td>
+                <td><span class="badge badge-info">${escapeHtml(i.type)}</span></td>
+                <td class="text-mono text-sm">${escapeHtml(i.value)}</td>
+                <td class="text-sm">${escapeHtml(i.confidence)}</td>
                 <td class="text-sm text-muted">${new Date(i.created_at).toLocaleDateString()}</td>
             </tr>
         `).join('');
@@ -793,10 +793,10 @@
         div.innerHTML = matches.map(m => `
             <div class="card" style="margin-bottom:0.5rem; padding:1rem; border-left:4px solid var(--danger);">
                 <div class="flex between">
-                    <strong>Match: ${m.ioc_value}</strong>
+                    <strong>Match: ${escapeHtml(m.ioc_value)}</strong>
                     <span class="badge badge-danger">IOC HIT</span>
                 </div>
-                <div class="text-sm mt-1">Found in: <span class="text-mono">${m.evidence_id || '?'}</span></div>
+                <div class="text-sm mt-1">Found in: <span class="text-mono">${escapeHtml(m.evidence_id || '?')}</span></div>
                  <div class="text-xs text-muted mt-1">${new Date(m.created_at).toLocaleString()}</div>
             </div>
         `).join('');
