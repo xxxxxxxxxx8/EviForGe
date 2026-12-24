@@ -1345,6 +1345,10 @@ tr:last-child td {
     padding: 1rem;
 }
 
+.modal-backdrop[hidden] {
+    display: none;
+}
+
 .modal-panel {
     width: min(520px, 100%);
     border: 1px solid var(--border-strong);
