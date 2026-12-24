@@ -45,7 +45,7 @@
     });
     if (res.ok) {
       status.textContent = 'Stored. Redirecting…';
-      window.location.href = nextUrl || '/web';
+      window.location.href = nextUrl;
     } else {
       status.textContent = 'Failed.';
       btn.disabled = false;

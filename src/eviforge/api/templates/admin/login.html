@@ -88,8 +88,7 @@
                     if (data && data.access_token) {
                         localStorage.setItem('eviforge_access_token', data.access_token);
                     }
-                    const next = (new URLSearchParams(window.location.search)).get('next');
-                    window.location.href = next || '/web';
+                    window.location.href = {{ next | tojson }};
                 } else {
                     let msg = "Login failed";
                     try {

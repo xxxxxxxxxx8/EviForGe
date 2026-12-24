@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import importlib
+import re
 import shutil
 import subprocess
 import sys
@@ -45,10 +46,15 @@ def _web_user_from_cookie(request: Request) -> User | None:
         return session.query(User).filter(User.username == username).first()
 
 
+def _next_page(request: Request) -> str:
+    """Where to go after signing in. Only pages of this site count, never a script or another site."""
+    target = request.query_params.get("next", "")
+    return target if re.fullmatch(r"/(?!/)[^\s\\]*", target) else "/web"
+
+
 @router.get("/login", response_class=HTMLResponse)
 async def web_login(request: Request):
-    next_url = request.query_params.get("next")
-    return templates.TemplateResponse(request, "admin/login.html", {"next": next_url})
+    return templates.TemplateResponse(request, "admin/login.html", {"next": _next_page(request)})
 
 
 @router.get("", response_class=HTMLResponse)
@@ -71,8 +77,7 @@ async def web_case_detail(request: Request, case_id: str):
 
 @router.get("/ack", response_class=HTMLResponse)
 async def web_ack(request: Request):
-    next_url = request.query_params.get("next")
-    return templates.TemplateResponse(request, "ack.html", {"next": next_url})
+    return templates.TemplateResponse(request, "ack.html", {"next": _next_page(request)})
 
 
 @router.get("/osint", response_class=HTMLResponse)
