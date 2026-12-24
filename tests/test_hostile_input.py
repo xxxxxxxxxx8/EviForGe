@@ -40,7 +40,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 )
 def test_next_page_stays_on_this_site(client: TestClient, page: str, asked: str, used: str) -> None:
     html = client.get(page, params={"next": asked}).text
-    assert f'= "{used}";' in html
+    assert f'data-next="{used}"' in html
     assert "evil.example" not in html
     assert "alert(1)" not in html
 

@@ -1,70 +1,91 @@
-import shutil
-import subprocess
-import sys
+"""Looks whether this computer has what EviForge needs."""
+from __future__ import annotations
+
 import importlib
+import os
+import shutil
+import sys
+import tempfile
+from collections.abc import Callable
+from typing import Any
+
 import requests
-from typing import Dict, Any, List
+from sqlalchemy import text
 
-def check_binary(name: str) -> Dict[str, Any]:
-    path = shutil.which(name)
-    return {
-        "ok": path is not None,
-        "path": path,
-        "details": f"Found at {path}" if path else "Not found in PATH"
-    }
+from eviforge.config import load_settings
+from eviforge.core.db import create_session_factory
 
-def check_python_module(name: str) -> Dict[str, Any]:
-    try:
-        importlib.import_module(name)
-        return {"ok": True, "details": "Imported successfully"}
-    except ImportError:
-        return {"ok": False, "details": "ImportError"}
+PACKAGES = {"evtx": "Windows event logs", "Registry": "Windows registry", "yara": "YARA rules", "pefile": "Windows programs", "olefile": "Office documents", "pypdf": "PDF files", "exifread": "photo details"}
+LITTLE_SPACE = 5 << 30
 
-def check_tika(url: str = "http://tika:9998/tika") -> Dict[str, Any]:
-    # Try localhost if generic hostname fails (helper for local doctor run)
-    try:
-        r = requests.get(url, timeout=2)
-        if r.status_code == 200:
-             return {"ok": True, "details": f"Connected to {url} (200 OK)"}
-    except:
+
+def _python() -> str:
+    if sys.version_info < (3, 11):
+        raise RuntimeError(f"Python {sys.version.split()[0]} is too old, 3.11 or newer is needed")
+    return sys.version.split()[0]
+
+
+def _folder() -> str:
+    folder = load_settings().data_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=folder):
         pass
-    
-    # Try versions
-    for u in [url, "http://127.0.0.1:9998/tika", "http://tika:9998/version"]:
-        try:
-            r = requests.get(u, timeout=1)
-            if r.status_code in [200, 405, 400]: 
-                return {"ok": True, "details": f"Connected to {u} ({r.status_code})"}
-        except:
-            continue
-    return {"ok": False, "details": "Connection failed"}
+    return str(folder)
 
-def run_doctor() -> Dict[str, Any]:
-    checks = []
-    
-    # SYSTEM BINARIES
-    for bin in ["file", "strings", "sha256sum", "exiftool", "yara", "tshark", "foremost", "bulk_extractor"]:
-        res = check_binary(bin)
-        res["name"] = f"binary:{bin}"
-        checks.append(res)
-        
-    # PYTHON MODULES
-    # Some are standard, some external
-    for mod in ["Evtx.Evtx", "Registry", "yara", "pyshark"]:
-        # Note: 'Evtx' is python-evtx? check import name. Usually 'Evtx.Evtx' or similar.
-        # python-registry -> 'Registry'
-        # yara-python -> 'yara'
-        res = check_python_module(mod)
-        res["name"] = f"python:{mod}"
-        checks.append(res)
 
-    # SERVICES
-    res_tika = check_tika()
-    res_tika["name"] = "service:tika"
-    checks.append(res_tika)
+def _database() -> str:
+    with create_session_factory(load_settings().database_url)() as session:
+        session.execute(text("SELECT 1"))
+    return session.get_bind().dialect.name
 
-    all_ok = all(c["ok"] for c in checks)
-    return {
-        "ok": all_ok,
-        "checks": checks
-    }
+
+def _space() -> str:
+    free = shutil.disk_usage(load_settings().data_dir).free
+    if free < LITTLE_SPACE:
+        raise RuntimeError(f"Only {free / 1e9:.1f} GB left. Every exhibit is copied, so disk images need room")
+    return f"{free / 1e9:,.0f} GB free"
+
+
+def _package(name: str) -> str:
+    return getattr(importlib.import_module(name), "__version__", "installed")
+
+
+def _redis() -> str:
+    from redis import Redis
+
+    Redis.from_url(load_settings().redis_url, socket_connect_timeout=1, socket_timeout=1).ping()
+    return "answers"
+
+
+def _program(name: str) -> str:
+    path = shutil.which(name)
+    if not path:
+        raise RuntimeError("not installed")
+    return path
+
+
+def _tika() -> str:
+    url = os.getenv("EVIFORGE_TIKA_URL", "").strip()
+    if not url:
+        raise RuntimeError("EVIFORGE_TIKA_URL is not set")
+    requests.get(url, timeout=2).raise_for_status()
+    return url
+
+
+def _check(name: str, why: str, needed: bool, look: Callable[[], str]) -> dict[str, Any]:
+    try:
+        return {"name": name, "ok": True, "needed": needed, "details": look(), "why": why}
+    except Exception as error:
+        return {"name": name, "ok": False, "needed": needed, "details": str(error).splitlines()[0][:200] if str(error) else type(error).__name__, "why": why}
+
+
+def run_doctor() -> dict[str, Any]:
+    checks = [
+        _check("Python", "runs EviForge", True, _python), _check("Data folder", "keeps the cases", True, _folder), _check("Database", "keeps findings and events", True, _database),
+        *(_check(name, f"reads {what}", True, lambda name=name: _package(name)) for name, what in PACKAGES.items()),
+        _check("Free space", "room for copies of the evidence", False, _space),
+        _check("Redis", "spreads jobs over several computers", False, _redis),
+        _check("ExifTool", "reads details of rare picture formats", False, lambda: _program("exiftool")),
+        _check("Apache Tika", "gets text out of rare documents", False, _tika),
+    ]
+    return {"ok": all(check["ok"] for check in checks if check["needed"]), "checks": checks}

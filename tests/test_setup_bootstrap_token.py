@@ -64,7 +64,7 @@ def test_secure_setup_token_bootstrap_flow(tmp_path: Path, monkeypatch) -> None:
         assert r.status_code == 200
 
         r = client.get("/web", follow_redirects=False)
-        assert r.status_code == 200
+        assert r.headers["location"] == "/web/ack?next=/web"
 
 
 def test_dev_setup_enabled_bootstrap_still_works(tmp_path: Path, monkeypatch) -> None:

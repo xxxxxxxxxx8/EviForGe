@@ -16,12 +16,14 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from starlette.background import BackgroundTask
 
 from eviforge.api.deps import Db, Editor, TheCase, note_down, numbers_of
+from eviforge.api.routes.artifacts import REPORT_RULES
+from eviforge.api.scale import scale
 from eviforge.config import load_settings
-from eviforge.core.auth import ack_dependency, get_current_active_user
+from eviforge.core.auth import User, ack_dependency, get_current_active_user
 from eviforge.core.indexer import threads
 from eviforge.core.models import Entity, Event, Evidence, Finding, FindingSeverity, FindingStatus
 from eviforge.modules.base import moment
@@ -103,26 +105,46 @@ def change_finding(request: Request, case: TheCase, finding_id: str, change: Fin
     return _finding(row, numbers_of(db, case.id))
 
 
-@router.get("/timeline")
-def timeline(case: TheCase, db: Db, evidence_id: str | None = None, kind: str | None = None, q: str | None = None, start: str | None = None, end: str | None = None, limit: int = 500, offset: int = 0):
-    rows = db.query(Event).filter_by(case_id=case.id)
+def _events(db: Db, case_id: str, evidence_id: str | None, kind: str | None, q: str | None):
+    rows = db.query(Event).filter(Event.case_id == case_id)
     if evidence_id:
         rows = rows.filter(Event.evidence_id == evidence_id)
-    if q:
-        rows = rows.filter(or_(Event.what.icontains(q, autoescape=True), Event.detail.icontains(q, autoescape=True)))
-    kinds = Counter(row.kind for row in rows.with_entities(Event.kind))
     if kind:
         rows = rows.filter(Event.kind.in_(kind.split(",")))
-    hours = Counter(row.time[:13] for row in rows.with_entities(Event.time))
+    if q:
+        rows = rows.filter(or_(Event.what.icontains(q, autoescape=True), Event.detail.icontains(q, autoescape=True)))
+    return rows
+
+
+@router.get("/timeline")
+def timeline(case: TheCase, db: Db, evidence_id: str | None = None, kind: str | None = None, q: str | None = None, start: str | None = None, end: str | None = None, limit: int = 200, offset: int = 0):
+    kinds = dict(_events(db, case.id, evidence_id, None, q).with_entities(Event.kind, func.count()).group_by(Event.kind).all())
+    rows = _events(db, case.id, evidence_id, kind, q)
     if start:
         rows = rows.filter(Event.time >= start)
     if end:
-        rows = rows.filter(Event.time < end)
+        rows = rows.filter(Event.time < end + "~")
     numbers = numbers_of(db, case.id)
     page = rows.order_by(Event.time, Event.id).offset(max(0, offset)).limit(max(1, min(limit, 5000)))
-    return {"total": rows.count(), "kinds": kinds, "hours": dict(sorted(hours.items())), "events": [
+    return {"total": rows.count(), "kinds": kinds, "events": [
         {"id": row.id, "time": row.time, "what": row.what, "kind": row.kind, "module": row.module, "evidence_id": row.evidence_id, "number": numbers.get(row.evidence_id or ""), "detail": row.detail,
          "zone_known": row.zone_known is not False, "author": row.author} for row in page]}
+
+
+@router.get("/scale")
+def time_scale(case: TheCase, db: Db, evidence_id: str | None = None, start: str | None = None, end: str | None = None, everything: bool = False, most: int = 150):
+    findings = db.query(Finding).filter(Finding.case_id == case.id, Finding.status != FindingStatus.CLOSED)
+    if evidence_id:
+        findings = findings.filter(Finding.evidence_id == evidence_id)
+    return scale(_events(db, case.id, evidence_id, None, None), findings.all(), start, end, everything, max(12, min(most, 400)))
+
+
+@router.get("/report")
+def report(request: Request, case: TheCase, db: Db, user: User = Depends(get_current_active_user)):
+    """Write the report anew and open it."""
+    path = Path(ReportModule().run(case.id)["output_file"])
+    note_down(db, request, user, "case.report", case_id=case.id)
+    return FileResponse(path, media_type="text/html", headers={"Content-Security-Policy": REPORT_RULES})
 
 
 @router.post("/timeline")

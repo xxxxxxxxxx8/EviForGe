@@ -5,6 +5,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from eviforge.api.main import create_app
+from eviforge.config import ACK_TEXT
 
 
 def test_dotenv_bootstraps_admin_login(tmp_path: Path, monkeypatch) -> None:
@@ -46,6 +47,8 @@ def test_dotenv_bootstraps_admin_login(tmp_path: Path, monkeypatch) -> None:
         )
         assert r.status_code == 200
 
+        assert client.get("/web/admin", follow_redirects=False).headers["location"] == "/web/ack?next=/web/admin"
+        client.post("/api/auth/ack", json={"text": ACK_TEXT}).raise_for_status()
         r = client.get("/web/admin")
         assert r.status_code == 200
-        assert "System Settings" in r.text
+        assert "<h1>Settings</h1>" in r.text

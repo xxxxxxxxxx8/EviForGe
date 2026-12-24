@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Privacy requests, EviForge{% endblock %}
+{% block script %}<script type="module" src="/static/js/privacy.js"></script>{% endblock %}
+{% block main %}
+  <div class="page">
+    <div class="head">
+      <div>
+        <h1>Privacy requests</h1>
+        <p class="note">Keep track of whom you asked to take down a photo or to delete personal data, and what they answered.</p>
+      </div>
+      <label>Case <select id="case"></select></label>
+    </div>
+    <div class="columns">
+      <div class="sheet padded" id="requests" aria-busy="true"></div>
+      <aside>
+        <form class="sheet padded" id="add" data-edit>
+          <h2>Write down a request</h2>
+          <label>Sent to <input name="provider" required maxlength="100" list="known" autocomplete="off"></label>
+          <datalist id="known"><option>Google</option><option>Meta</option><option>FaceCheck</option><option>Have I Been Pwned</option></datalist>
+          <label>What for <select name="action_type"><option value="remove_my_photos">Take down photos</option><option value="privacy_request">Delete personal data</option><option value="breach_check">Check for a leak</option><option value="other">Something else</option></select></label>
+          <label>About <input name="target_label" maxlength="200" autocomplete="off"><small>An address, a profile, an account</small></label>
+          <label>Note <textarea name="notes" rows="3"></textarea></label>
+          <p class="wrong" role="alert"></p>
+          <button class="main">Add the request</button>
+        </form>
+        <div class="padded" id="help"></div>
+      </aside>
+    </div>
+  </div>
+{% endblock %}

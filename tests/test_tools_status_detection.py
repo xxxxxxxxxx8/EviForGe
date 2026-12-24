@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import subprocess
 
-from eviforge.api.routes import webdev
+from eviforge.api.routes import tools
 
 
 def test_tool_status_resolves_alias_and_reads_version(monkeypatch) -> None:
@@ -14,10 +14,10 @@ def test_tool_status_resolves_alias_and_reads_version(monkeypatch) -> None:
     def fake_run(cmd, capture_output, text, timeout):
         return subprocess.CompletedProcess(cmd, 0, "alias-tool 1.2.3\n", "")
 
-    monkeypatch.setattr(webdev.shutil, "which", fake_which)
-    monkeypatch.setattr(webdev.subprocess, "run", fake_run)
+    monkeypatch.setattr(tools.shutil, "which", fake_which)
+    monkeypatch.setattr(tools.subprocess, "run", fake_run)
 
-    data = webdev._tool_status(
+    data = tools.tool_status(
         "missing-primary",
         [["--version"]],
         aliases=["alias-tool"],
@@ -30,14 +30,14 @@ def test_tool_status_resolves_alias_and_reads_version(monkeypatch) -> None:
 
 
 def test_tool_status_uses_python_module_fallback(monkeypatch) -> None:
-    monkeypatch.setattr(webdev.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(tools.shutil, "which", lambda _name: None)
     monkeypatch.setattr(
-        webdev.importlib.util,
+        tools.importlib.util,
         "find_spec",
         lambda name: object() if name == "mockvol" else None,
     )
 
-    data = webdev._tool_status(
+    data = tools.tool_status(
         "missing-tool",
         [["--help"]],
         category="memory",
@@ -64,8 +64,8 @@ def test_probe_tool_version_skips_invalid_binwalk_probe(monkeypatch) -> None:
             )
         return subprocess.CompletedProcess(cmd, 0, "Binwalk v2.4.3\n", "")
 
-    monkeypatch.setattr(webdev.subprocess, "run", fake_run)
+    monkeypatch.setattr(tools.subprocess, "run", fake_run)
 
-    version = webdev._probe_tool_version("/usr/bin/binwalk", [["--version"], ["-h"]])
+    version = tools._version("/usr/bin/binwalk", [["--version"], ["-h"]])
     assert version == "Binwalk v2.4.3"
 

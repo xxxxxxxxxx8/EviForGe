@@ -1,16 +1,19 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Response
-from fastapi.responses import RedirectResponse
+from pathlib import Path
 
-router = APIRouter()
+from fastapi import APIRouter
+from fastapi.responses import FileResponse, RedirectResponse
+
+router = APIRouter(include_in_schema=False)
+ICON = Path(__file__).resolve().parents[1] / "static" / "icon.svg"
 
 
-@router.get("/", include_in_schema=False)
+@router.get("/")
 def root_redirect():
     return RedirectResponse(url="/web", status_code=307)
 
 
-@router.get("/favicon.ico", include_in_schema=False)
+@router.get("/favicon.ico")
 def favicon():
-    return Response(status_code=204)
+    return FileResponse(ICON, media_type="image/svg+xml")

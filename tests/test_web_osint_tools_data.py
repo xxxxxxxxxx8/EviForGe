@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from eviforge.api.main import create_app
-from eviforge.api.routes import webdev
+from eviforge.api.routes import tools as tool_routes
 from eviforge.config import ACK_TEXT
 from eviforge.core.auth import get_password_hash
 from eviforge.core.db import create_session_factory
@@ -109,7 +109,7 @@ def test_osint_tools_data_enables_facecheck_when_api_probe_ok(tmp_path: Path, mo
     class _Response:
         status_code = 200
 
-    monkeypatch.setattr(webdev.requests, "get", lambda *args, **kwargs: _Response())
+    monkeypatch.setattr(tool_routes.requests, "get", lambda *args, **kwargs: _Response())
 
     SessionLocal = create_session_factory(f"sqlite:///{db_path.as_posix()}")
     with SessionLocal() as session:

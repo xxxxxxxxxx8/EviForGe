@@ -10,7 +10,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from eviforge.api.deps import Db, TheCase, note_down
+from eviforge.api.deps import Db, TheCase, note_down, numbers_of
 from eviforge.config import load_settings
 from eviforge.core.auth import User, ack_dependency, get_current_active_user
 from eviforge.core.db import get_setting
@@ -21,6 +21,7 @@ MOST_ROWS = 200
 MOST_LINES = 400
 # Recovered files are evidence, and evidence can be hostile. Only our own reports may open as a page.
 SHOWN_AS_PAGE = {"reports"}
+REPORT_RULES = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; sandbox allow-modals allow-popups"
 
 
 def safe_artifact_path(case_id: str, raw: str, *, allow_root: bool = False) -> Path:
@@ -44,8 +45,23 @@ def get_artifact(request: Request, case_id: str, safe_path: str, db: Db, user: U
         raise HTTPException(404, "File not found")
     note_down(db, request, user, "artifact.download", case_id=case_id, path=safe_path)
     if safe_path.split("/")[0] in SHOWN_AS_PAGE and target.suffix == ".html":
-        return FileResponse(target, media_type="text/html", headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; font-src data:; sandbox"})
+        return FileResponse(target, media_type="text/html", headers={"Content-Security-Policy": REPORT_RULES})
     return FileResponse(target, filename=target.name, media_type="application/octet-stream", headers={"Content-Security-Policy": "default-src 'none'; sandbox"})
+
+
+@router.get("/cases/{case_id}/files")
+def list_files(case: TheCase, db: Db):
+    """Every file that the modules wrote, with the exhibit it came from."""
+    root = safe_artifact_path(case.id, "", allow_root=True)
+    numbers, files = numbers_of(db, case.id), []
+    for path in sorted(root.rglob("*")) if root.is_dir() else []:
+        if not path.is_file():
+            continue
+        place = path.relative_to(root)
+        owner = next((part.removesuffix(".json") for part in place.parts[1:] if part.removesuffix(".json") in numbers), None)
+        kind = "report" if place.parts[0] == "reports" else "recovered" if len(place.parts) > 2 and owner else "result"
+        files.append({"path": place.as_posix(), "module": place.parts[0], "number": numbers.get(owner or ""), "kind": kind, "name": path.name if kind != "result" or not owner else f"{place.parts[0]}.json", "size": path.stat().st_size})
+    return files
 
 
 @router.get("/cases/{case_id}/artifacts/tree")

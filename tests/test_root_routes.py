@@ -35,4 +35,4 @@ def test_root_redirects_to_web(client: TestClient) -> None:
 
 def test_favicon_does_not_404(client: TestClient) -> None:
     r = client.get("/favicon.ico")
-    assert r.status_code == 204
+    assert r.headers["content-type"] == "image/svg+xml"

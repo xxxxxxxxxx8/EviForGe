@@ -1,216 +1,33 @@
-<!DOCTYPE html>
-<html lang="en">
-
+<!doctype html>
+<html lang="en" data-root="/web"{% if user %} data-user="{{ user.username }}" data-role="{{ user.role }}"{% endif %}>
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}EviForge{% endblock %}</title>
-    <link rel="stylesheet" href="/static/app.css">
-    {% block head_extra %}{% endblock %}
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}EviForge{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/js/theme.js"></script>
+  {% block script %}{% endblock %}
 </head>
-
-<body>
-    <div class="site-shell">
-        <header class="site-header">
-            <div class="site-header-inner">
-                <a href="/web" class="site-brand">
-                    <span class="brand-mark">EF</span>
-                    <span class="brand-copy">
-                        <span class="brand-name">EviForge</span>
-                        <span class="brand-subtitle">Professional digital forensics workspace</span>
-                    </span>
-                </a>
-
-                <nav class="site-nav" aria-label="Primary">
-                    <a href="/web" class="{% if request.url.path == '/web' or request.url.path.startswith('/web/cases') or request.url.path.startswith('/web/jobs') %}active{% endif %}">Dashboard</a>
-                    <a href="/web/osint" class="{% if '/osint' in request.url.path %}active{% endif %}">Privacy Workspace</a>
-                </nav>
-
-                <div class="site-actions">
-                    <span class="status-pill" id="sessionStatus">Guest Session</span>
-                    <span class="status-pill status-time text-mono" id="opsClock">--:-- UTC</span>
-                    <button class="btn btn-sm btn-outline" id="themeToggle" type="button">Appearance</button>
-                    <a class="btn btn-sm btn-outline" href="/web/login" id="loginLink">Sign In</a>
-                    <button class="btn btn-sm btn-outline" id="logoutBtn" type="button" style="display:none;">Sign Out</button>
-                </div>
-            </div>
-            <div class="site-header-meta">
-                <div class="container site-header-meta-inner">
-                    <span id="opsContext">Digital forensics workspace</span>
-                </div>
-            </div>
-        </header>
-
-        <main class="site-main">
-            <div class="container">
-                {% block content %}{% endblock %}
-            </div>
-        </main>
-
-        <footer class="site-footer">
-            <div>Local-first evidence review, chain-of-custody logging, and case-linked workflows.</div>
-        </footer>
+<body class="{% block look %}{% endblock %}">
+  <a class="skip" href="#main">Skip to the content</a>
+  <header class="top">
+    <a class="brand" href="/web"><img src="/static/icon.svg" alt="" width="28" height="28">EviForge</a>
+    {% if user %}
+    <nav aria-label="Pages">
+      <a href="/web"{% if request.url.path in ("/web", "/web/") or "/cases/" in request.url.path %} aria-current="page"{% endif %}>Cases</a>
+      <a href="/web/osint"{% if request.url.path == "/web/osint" %} aria-current="page"{% endif %}>Privacy requests</a>
+      {% if user.role == "admin" %}<a href="/web/admin"{% if request.url.path == "/web/admin" %} aria-current="page"{% endif %}>Settings</a>{% endif %}
+    </nav>
+    {% endif %}
+    <div class="who">
+      <button type="button" class="quiet" id="theme">Turn the light off</button>
+      {% if user %}<span>{{ user.username }}</span><button type="button" class="quiet" id="signOut">Sign out</button>{% endif %}
     </div>
-
-    <div id="toastStack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
-
-    <script>
-        function getAccessToken() {
-            return localStorage.getItem('eviforge_access_token');
-        }
-
-        function setAccessToken(token) {
-            localStorage.setItem('eviforge_access_token', token);
-            refreshAuthUI();
-        }
-
-        function clearAccessToken() {
-            localStorage.removeItem('eviforge_access_token');
-            refreshAuthUI();
-        }
-
-        function refreshAuthUI() {
-            const token = getAccessToken();
-            const loginLink = document.getElementById('loginLink');
-            const logoutBtn = document.getElementById('logoutBtn');
-            const sessionStatus = document.getElementById('sessionStatus');
-            if (!loginLink || !logoutBtn) return;
-            if (token) {
-                loginLink.style.display = 'none';
-                logoutBtn.style.display = 'inline-flex';
-                if (sessionStatus) {
-                    sessionStatus.textContent = 'Secure Session';
-                    sessionStatus.className = 'status-pill is-authenticated';
-                }
-            } else {
-                loginLink.style.display = 'inline-flex';
-                logoutBtn.style.display = 'none';
-                if (sessionStatus) {
-                    sessionStatus.textContent = 'Guest Session';
-                    sessionStatus.className = 'status-pill is-guest';
-                }
-            }
-        }
-
-        async function apiFetch(path, options = {}) {
-            const token = getAccessToken();
-            const headers = new Headers(options.headers || {});
-            if (token && !headers.has('Authorization')) {
-                headers.set('Authorization', `Bearer ${token}`);
-            }
-            if (!headers.has('Accept')) headers.set('Accept', 'application/json');
-            const res = await fetch(path, { ...options, headers, credentials: 'same-origin' });
-            if (res.status === 401) {
-                const next = encodeURIComponent(window.location.pathname + window.location.search);
-                window.location.href = `/web/login?next=${next}`;
-                return res;
-            }
-            if (res.status === 428) {
-                const next = encodeURIComponent(window.location.pathname + window.location.search);
-                window.location.href = `/web/ack?next=${next}`;
-                return res;
-            }
-            return res;
-        }
-
-        function initTheme() {
-            const t = localStorage.getItem('eviforge_theme') || 'dark';
-            document.body.classList.toggle('dark', t !== 'light');
-            syncThemeButtonLabel();
-        }
-
-        function toggleTheme() {
-            const isDark = document.body.classList.toggle('dark');
-            localStorage.setItem('eviforge_theme', isDark ? 'dark' : 'light');
-            syncThemeButtonLabel();
-            showToast(`Theme switched to ${isDark ? 'dark' : 'light'} mode`);
-        }
-
-        function syncThemeButtonLabel() {
-            const themeToggle = document.getElementById('themeToggle');
-            if (!themeToggle) return;
-            themeToggle.textContent = document.body.classList.contains('dark') ? 'Light Mode' : 'Dark Mode';
-        }
-
-        function showToast(message, tone = 'info') {
-            const stack = document.getElementById('toastStack');
-            if (!stack) return;
-            const item = document.createElement('div');
-            item.className = `toast-item toast-${tone}`;
-            item.textContent = message;
-            stack.appendChild(item);
-            setTimeout(() => {
-                item.classList.add('is-leaving');
-                setTimeout(() => item.remove(), 220);
-            }, 2400);
-        }
-
-        function updateOpsClock() {
-            const el = document.getElementById('opsClock');
-            if (!el) return;
-            const now = new Date();
-            el.textContent = `${now.toISOString().slice(11, 16)} UTC`;
-        }
-
-        function updateOpsContext() {
-            const el = document.getElementById('opsContext');
-            if (!el) return;
-            const path = window.location.pathname || '/web';
-            if (path.startsWith('/web/osint')) {
-                el.textContent = 'Privacy request tracking and lawful OSINT workflows';
-                return;
-            }
-            if (path.startsWith('/web/cases/')) {
-                el.textContent = 'Case review, evidence, jobs, and artifacts';
-                return;
-            }
-            if (path.startsWith('/web/login')) {
-                el.textContent = 'Secure sign in';
-                return;
-            }
-            if (path.startsWith('/web/setup')) {
-                el.textContent = 'Initial workspace setup';
-                return;
-            }
-            if (path.startsWith('/web/admin')) {
-                el.textContent = 'System settings';
-                return;
-            }
-            if (path.startsWith('/web/ack')) {
-                el.textContent = 'Authorization acknowledgement';
-                return;
-            }
-            el.textContent = 'Digital forensics workspace';
-        }
-
-        document.getElementById('themeToggle')?.addEventListener('click', toggleTheme);
-
-        document.getElementById('logoutBtn')?.addEventListener('click', async () => {
-            try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch { }
-            clearAccessToken();
-            window.location.href = '/web/login';
-        });
-
-        document.addEventListener('keydown', (event) => {
-            if (event.altKey && event.key.toLowerCase() === 's') {
-                event.preventDefault();
-                window.dispatchEvent(new CustomEvent('eviforge:export-snapshot'));
-                return;
-            }
-            if (event.altKey && event.key === '1') window.location.href = '/web';
-            if (event.altKey && event.key === '2') window.location.href = '/web/osint';
-        });
-
-        window.showToast = showToast;
-
-        initTheme();
-        refreshAuthUI();
-        updateOpsClock();
-        updateOpsContext();
-        setInterval(updateOpsClock, 1000);
-    </script>
-
-    {% block scripts %}{% endblock %}
+  </header>
+  <main id="main" tabindex="-1">
+{% block main %}{% endblock %}
+  </main>
+  <div id="messages" role="status" aria-live="polite"></div>
 </body>
-
 </html>

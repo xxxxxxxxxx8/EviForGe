@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 
+from eviforge import sample
 from eviforge.api.deps import Admin, Db, Editor, TheCase, TheEvidence, note_down
 from eviforge.config import load_settings
 from eviforge.core.auth import ack_dependency, get_current_active_user
@@ -52,7 +53,7 @@ def _clean(name: str) -> str:
 
 
 def _in_words(case: Case) -> dict[str, Any]:
-    return {"id": case.id, "name": case.name, "note": case.note, "created_at": case.created_at.isoformat(), "closed_at": case.closed_at.isoformat() if case.closed_at else None}
+    return {"id": case.id, "name": case.name, "note": case.note, "created_at": case.created_at.isoformat(), "closed_at": case.closed_at.isoformat() if case.closed_at else None, "sample": case.name == sample.TITLE}
 
 
 @router.get("")
@@ -179,3 +180,13 @@ def examine_case(request: Request, case: TheCase, db: Db, user: Editor):
     done = {row.evidence_id for row in db.query(Job.evidence_id).filter(Job.case_id == case.id, Job.tool_name == "inventory")}
     fresh = [row for row in db.query(Evidence).filter_by(case_id=case.id).order_by(Evidence.ingested_at) if row.id not in done]
     return {"evidence": len(fresh), "jobs": sum(len(examine(request, db, user, row)) for row in fresh)}
+
+
+@router.post("/sample")
+def create_sample(request: Request, db: Db, user: Editor):
+    """Open the invented case and examine it, to see what EviForge does before trusting it with real evidence."""
+    case, exhibits = sample.open_sample(db, load_settings(), actor=user.username)
+    note_down(db, request, user, "case.sample", case_id=case.id)
+    for evidence in exhibits:
+        examine(request, db, user, evidence)
+    return _in_words(case)

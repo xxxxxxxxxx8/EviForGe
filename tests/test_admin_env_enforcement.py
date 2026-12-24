@@ -5,6 +5,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from eviforge.api.main import create_app
+from eviforge.config import ACK_TEXT
 from eviforge.core.auth import get_password_hash
 from eviforge.core.db import create_session_factory
 from eviforge.core.models import User
@@ -45,6 +46,8 @@ def test_env_admin_is_upgraded_and_usable(tmp_path: Path, monkeypatch) -> None:
         )
         assert r.status_code == 200
 
+        assert client.get("/web/admin", follow_redirects=False).headers["location"] == "/web/ack?next=/web/admin"
+        client.post("/api/auth/ack", json={"text": ACK_TEXT}).raise_for_status()
         r = client.get("/web/admin")
         assert r.status_code == 200
-        assert "Defensive Operations Console" in r.text
+        assert "<h1>Settings</h1>" in r.text

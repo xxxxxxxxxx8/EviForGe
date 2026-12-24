@@ -1,129 +1,17 @@
 {% extends "base.html" %}
-
-{% block title %}Setup - EviForge{% endblock %}
-
-{% block content %}
-<div style="min-height:auto; display:block;">
-  <div class="flex between mb-4">
-    <div>
-      <div class="text-sm text-muted"><a href="/web">Dashboard</a> / Setup</div>
-      <h2 class="mt-1">First-Run Setup</h2>
-    </div>
-    <span class="badge badge-warning">Setup Required</span>
-  </div>
-
-  <div class="card">
-    <h3>Why you’re seeing this</h3>
-    <div class="text-muted text-sm">
-      EviForge has no workspace account yet. Create the first owner account to proceed.
-    </div>
-  </div>
-
-  <div class="layout-grid" style="grid-template-columns: 1fr 1fr; gap: 1.5rem; display:grid;">
-    <div class="card">
-      <h3>Recommended (Environment Bootstrap)</h3>
-      <div class="text-sm">
-        Set these in your environment, then restart or redeploy:
-        <pre class="pre-block">EVIFORGE_ADMIN_PASSWORD=&lt;long passphrase&gt;
-EVIFORGE_SECRET_KEY=&lt;long random secret&gt;</pre>
-        <div class="text-muted text-sm">
-          Docker: <code>sudo docker compose up -d --build</code><br>
-          Vercel: update environment variables, then redeploy.
-        </div>
-      </div>
-    </div>
-
-    <div class="card">
-      <h3>Secure Web Setup</h3>
-      <div class="text-muted text-sm">
-        You can finish first-run setup from the browser in either of these modes:
-        <div class="mt-2">
-          <strong>Local dev:</strong> set <code>EVIFORGE_SETUP_ENABLED=1</code><br>
-          <strong>Deployed instance:</strong> set <code>EVIFORGE_SETUP_TOKEN</code> to a long random value, redeploy, then enter it below once.
-        </div>
-      </div>
-
-      <div id="bootstrapStatus" class="text-muted text-sm mt-2">Checking…</div>
-
-      <form id="bootstrapForm" class="mt-2" style="display:none;">
-        <div class="flex" style="flex-wrap:wrap; gap:0.5rem;">
-          <input id="bootstrapUsername" placeholder="account username" value="admin" required>
-          <input id="bootstrapPassword" type="password" placeholder="password (min 12 chars)" required>
-        </div>
-        <div id="setupTokenRow" class="mt-2" style="display:none;">
-          <input id="bootstrapSetupToken" type="password" placeholder="setup token" style="width:100%;">
-        </div>
-        <button class="btn btn-primary mt-2" type="submit">Create Account</button>
-        <div id="bootstrapMsg" class="text-muted text-sm mt-2"></div>
-      </form>
-    </div>
-  </div>
-</div>
-{% endblock %}
-
-{% block scripts %}
-<script>
-  async function loadBootstrapStatus() {
-    const el = document.getElementById('bootstrapStatus');
-    const form = document.getElementById('bootstrapForm');
-    const tokenRow = document.getElementById('setupTokenRow');
-    const res = await fetch('/api/auth/bootstrap/status');
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      el.textContent = 'Failed to check setup status.';
-      return;
-    }
-    if (!data.setup_required) {
-      el.textContent = 'Setup complete. Redirecting to login…';
-      setTimeout(() => window.location.href = '/web/login', 700);
-      return;
-    }
-
-    if (!data.setup_enabled && !data.remote_bootstrap_enabled) {
-      el.innerHTML = 'Bootstrap is not enabled yet. Set <code>EVIFORGE_ADMIN_PASSWORD</code> and restart/redeploy, or configure <code>EVIFORGE_SETUP_TOKEN</code> for secure web setup.';
-      form.style.display = 'none';
-      return;
-    }
-
-    if (data.setup_token_required) {
-      el.innerHTML = 'Secure web setup is enabled. Enter your deployment <code>EVIFORGE_SETUP_TOKEN</code> to create the first workspace account.';
-      tokenRow.style.display = 'block';
-    } else {
-      el.textContent = 'Bootstrap enabled. Create the first workspace account below.';
-      tokenRow.style.display = 'none';
-    }
-    form.style.display = 'block';
-  }
-
-  document.getElementById('bootstrapForm')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const msg = document.getElementById('bootstrapMsg');
-    msg.textContent = 'Creating…';
-    const username = document.getElementById('bootstrapUsername').value;
-    const password = document.getElementById('bootstrapPassword').value;
-    const setupToken = document.getElementById('bootstrapSetupToken')?.value || '';
-    const res = await fetch('/api/auth/bootstrap', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password, setup_token: setupToken })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      if (data && data.detail) {
-        if (typeof data.detail === 'string') {
-          msg.textContent = data.detail;
-        } else {
-          msg.textContent = data.detail.hint || data.detail.error || 'Failed';
-        }
-      } else {
-        msg.textContent = 'Failed';
-      }
-      return;
-    }
-    msg.textContent = 'Account created. Redirecting to login…';
-    setTimeout(() => window.location.href = '/web/login', 700);
-  });
-
-  loadBootstrapStatus();
-</script>
+{% from "tent.html" import tent %}
+{% block title %}Set up EviForge{% endblock %}
+{% block script %}<script type="module" src="/static/js/enter.js"></script>{% endblock %}
+{% block look %}door{% endblock %}
+{% block main %}
+  <div class="row" aria-hidden="true">{{ tent(1) }}{{ tent(2) }}{{ tent(3) }}</div>
+  <form class="sheet entrance" id="setUp">
+    <h1>Set up EviForge</h1>
+    <p>Create the first account. It can manage the others.</p>
+    <label>Name <input name="username" required minlength="3" maxlength="50" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus></label>
+    <label>Password <input name="password" type="password" required minlength="12" autocomplete="new-password"><small>At least 12 characters</small></label>
+    <label{% if token %} hidden{% endif %}>Setup code <input name="setup_token" value="{{ token }}" autocomplete="off"><small>Printed in the terminal where EviForge was started</small></label>
+    <p class="wrong" role="alert"></p>
+    <button class="main">Create the account</button>
+  </form>
 {% endblock %}

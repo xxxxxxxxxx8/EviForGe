@@ -40,7 +40,7 @@ def test_web_osint_page_and_actions_flow(tmp_path: Path, monkeypatch) -> None:
 
         r = client.get("/web/osint")
         assert r.status_code == 200
-        assert "Privacy Request Log" in r.text
+        assert "<h1>Privacy requests</h1>" in r.text
 
         r = client.post("/api/cases", json={"name": "OSINT web test"}, headers=headers)
         assert r.status_code == 200

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Cases, EviForge{% endblock %}
+{% block script %}<script type="module" src="/static/js/cases.js"></script>{% endblock %}
+{% block main %}
+  <div class="page">
+    <div class="head">
+      <h1>Cases</h1>
+      <div class="buttons">
+        <button type="button" class="main" id="openCreateCaseBtn" data-edit>Open a case</button>
+        <button type="button" id="sampleBtn" data-edit>Practise on the sample</button>
+        <button type="button" class="quiet" id="exportSnapshotBtn">Save this list</button>
+      </div>
+    </div>
+    <div class="tools" id="tools" hidden>
+      <label>Find <input type="search" id="find" autocomplete="off"></label>
+      <label>Sort by <select id="sort"><option value="newest">newest</option><option value="findings">most findings</option><option value="name">name</option></select></label>
+    </div>
+    <ol class="cases" id="cases" aria-busy="true"></ol>
+  </div>
+  <div id="createCaseModal" class="modal-backdrop" hidden>
+    <form class="sheet dialog" id="newCase" role="dialog" aria-modal="true" aria-labelledby="newCaseTitle">
+      <h2 id="newCaseTitle">Open a case</h2>
+      <label>Name <input name="name" required maxlength="200" autocomplete="off"></label>
+      <label>What is it about? <textarea name="note" rows="4" maxlength="20000"></textarea></label>
+      <p class="soft">The note stands on the first page of the report. You can change both later.</p>
+      <p class="wrong" role="alert"></p>
+      <div class="buttons"><button class="main">Open the case</button><button type="button" class="quiet" data-close>Cancel</button></div>
+    </form>
+  </div>
+{% endblock %}

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "tent.html" import tent %}
+{% block title %}{{ title }}, EviForge{% endblock %}
+{% block script %}<script type="module" src="/static/js/base.js"></script>{% endblock %}
+{% block look %}door{% endblock %}
+{% block main %}
+  <div class="row" aria-hidden="true">{{ tent("?") }}</div>
+  <div class="sheet entrance">
+    <h1>{{ title }}</h1>
+    <p>{{ text }}</p>
+    <p><a class="button main" href="/web">Go to the cases</a></p>
+  </div>
+{% endblock %}

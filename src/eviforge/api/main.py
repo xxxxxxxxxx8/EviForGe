@@ -7,7 +7,8 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from eviforge import __version__
-from eviforge.api.routes import admin, artifacts, auth, cases, evidence, findings, health, iocs, jobs, modules, osint, root, webdev
+from eviforge.api.guard import Guard
+from eviforge.api.routes import admin, artifacts, auth, cases, evidence, findings, health, iocs, jobs, modules, osint, pages, root, tools
 from eviforge.config import load_settings
 from eviforge.core.auth import ensure_bootstrap_admin
 from eviforge.core.db import create_session_factory
@@ -32,7 +33,9 @@ def create_app() -> FastAPI:
     app.include_router(cases.router, prefix="/api/cases", tags=["cases"])
     app.include_router(evidence.router, prefix="/api/cases", tags=["evidence"])
     app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"])
-    app.include_router(webdev.router, prefix="/web", tags=["web"])
+    app.include_router(tools.router, prefix="/web")
+    app.include_router(pages.router, prefix="/web")
+    app.add_middleware(Guard)
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
     return app
 
