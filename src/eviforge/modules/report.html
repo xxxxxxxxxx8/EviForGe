@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ case.name }}, case report</title>
+<style>
+{{ fonts | safe }}
+:root { --ink: #16191c; --soft: #59626a; --line: #cfd5da; --marker: #ffc400; --critical: #a50f24; --high: #d7263d; --medium: #b86a00; --low: #1b6fa8 }
+* { box-sizing: border-box }
+body { margin: 0 auto; padding: 14mm 12mm; max-width: 210mm; font: 400 10.5pt/1.5 Barlow, "Segoe UI", sans-serif; color: var(--ink); background: #fff }
+h1 { font: 600 30pt/1.05 "Barlow Condensed", Barlow, sans-serif; margin: 0 0 3mm; max-width: 16em; text-wrap: balance }
+h2 { font: 600 17pt/1.2 "Barlow Condensed", Barlow, sans-serif; margin: 12mm 0 3mm; padding-top: 3mm; border-top: 2px solid var(--ink) }
+h3 { font-size: 11.5pt; font-weight: 600; margin: 0 }
+p { margin: 0 0 2mm; max-width: 75ch }
+table { width: 100%; border-collapse: collapse; font-size: 9pt }
+th { text-align: left; font-weight: 600; border-bottom: 1px solid var(--ink); padding: 1.2mm 3mm 1.2mm 0; vertical-align: bottom }
+td { border-bottom: 1px solid var(--line); padding: 1.4mm 3mm 1.4mm 0; vertical-align: top; overflow-wrap: anywhere }
+code { font: 8pt/1.4 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; overflow-wrap: anywhere }
+.soft { color: var(--soft) }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 1mm 6mm; margin: 5mm 0 0 }
+.facts dt { color: var(--soft) } .facts dd { margin: 0 }
+.marker { display: inline-block; width: 8.4mm; height: 7.6mm; clip-path: polygon(17% 0, 83% 0, 100% 100%, 0 100%); background: var(--marker); font: 600 12pt/7.8mm "Barlow Condensed", Barlow, sans-serif; text-align: center; print-color-adjust: exact; -webkit-print-color-adjust: exact }
+.finding { display: grid; grid-template-columns: 12mm 1fr; gap: 0 3mm; padding: 3.2mm 0; border-bottom: 1px solid var(--line); break-inside: avoid }
+.level { font-weight: 600 } .critical { color: var(--critical) } .high { color: var(--high) } .medium { color: var(--medium) } .low { color: var(--low) }
+.note { border-left: 3px solid var(--marker); padding-left: 3mm; margin-top: 2mm }
+.when { white-space: nowrap; font-variant-numeric: tabular-nums }
+tr { break-inside: avoid } thead { display: table-header-group }
+@page { size: A4; margin: 16mm 14mm }
+@media print { body { padding: 0; max-width: none } h2 { break-after: avoid } }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{ case.name }}</h1>
+  {% if case.note %}<p>{{ case.note }}</p>{% endif %}
+  <dl class="facts">
+    <dt>Written</dt><dd>{{ written | clock }} UTC with EviForge {{ version }}</dd>
+    <dt>Case opened</dt><dd>{{ case.opened | clock }} UTC{% if case.closed %}, closed {{ case.closed | clock }} UTC{% endif %}</dd>
+    <dt>Evidence</dt><dd>{{ exhibits | length }} {{ "exhibit" if exhibits | length == 1 else "exhibits" }}, {{ total_size }}</dd>
+    <dt>Findings</dt><dd>{% if levels %}{% for level, number in levels %}<span class="level {{ level }}">{{ number }} {{ level }}</span>{{ ", " if not loop.last }}{% endfor %}{% else %}none{% endif %}</dd>
+    {% if span %}<dt>Time span</dt><dd>{{ span[0] | clock }} to {{ span[1] | clock }}</dd>{% endif %}
+    <dt>Authorisation</dt><dd>{% if ack %}Confirmed by {{ ack.actor or "a user" }}{% if ack.ts %} on {{ ack.ts | clock }} UTC{% endif %}: “{{ ack_text }}”{% else %}Not confirmed{% endif %}</dd>
+  </dl>
+</header>
+
+<section>
+  <h2>What was found</h2>
+  {% for item in findings %}
+  <article class="finding">
+    <div>{% if item.number %}<span class="marker">{{ item.number }}</span>{% endif %}</div>
+    <div>
+      <h3>{{ item.title }}</h3>
+      <p>{{ item.why }}</p>
+      <p class="soft"><span class="level {{ item.severity }}">{{ item.severity | capitalize }}</span>{% if item.confirmed %}, confirmed{% endif %}{% if item.time %}, {{ item.time | clock }}{% endif %}{% if item.place %}, at <code>{{ item.place }}</code>{% endif %}</p>
+      {% if item.note %}<p class="note">{{ item.note }}</p>{% endif %}
+    </div>
+  </article>
+  {% else %}
+  <p>Nothing suspicious turned up in the evidence that was examined.</p>
+  {% endfor %}
+</section>
+
+{% if threads %}
+<section>
+  <h2>What ties the evidence together</h2>
+  <p>These values turn up in more than one exhibit.</p>
+  <table>
+    <thead><tr><th>Value</th><th>Kind</th><th>Exhibits</th></tr></thead>
+    <tbody>{% for thread in threads %}<tr><td><code>{{ thread.value }}</code></td><td>{{ thread.type }}</td><td>{% for number in thread.numbers %}<span class="marker">{{ number }}</span> {% endfor %}</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}
+
+{% if events %}
+<section>
+  <h2>What happened when</h2>
+  <p>{% if events_total > events | length %}The {{ events | length }} events around the findings, out of {{ "{:,}".format(events_total) }}. The full list is in timeline.csv.{% endif %} Times are UTC. An asterisk marks a time that was stored without its time zone.</p>
+  <table>
+    <thead><tr><th>Time</th><th></th><th>Event</th></tr></thead>
+    <tbody>{% for item in events %}<tr><td class="when">{{ item.time | clock }}{{ "*" if not item.zone_known }}</td><td>{% if item.number %}<span class="marker">{{ item.number }}</span>{% endif %}</td><td>{{ item.what }}</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}
+
+<section>
+  <h2>Exhibits</h2>
+  <table>
+    <thead><tr><th></th><th>File</th><th>Hashes of the copy</th></tr></thead>
+    <tbody>
+    {% for item in exhibits %}
+      <tr>
+        <td><span class="marker">{{ item.number }}</span></td>
+        <td><strong>{{ item.name }}</strong><br>{{ item.kind }}, {{ item.size }}<br><span class="soft">Added {{ item.added | clock }} UTC</span>{% if item.origin %}<br><span class="soft">Taken from {{ item.origin }}</span>{% endif %}{% if item.note %}<br>{{ item.note }}{% endif %}<br><span class="soft">Examined with {{ item.modules | join(", ") if item.modules else "nothing yet" }}{% if item.failed %}. Failed: {{ item.failed | join(", ") }}{% endif %}</span></td>
+        <td><code>SHA-256 {{ item.sha256 }}<br>MD5 {{ item.md5 }}</code></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% if dismissed %}
+<section>
+  <h2>Checked and dismissed</h2>
+  <ul>{% for item in dismissed %}<li>{{ item.title }}{% if item.note %}: {{ item.note }}{% endif %}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+<section>
+  <h2>Chain of custody</h2>
+  <p>{% if custody.whole %}Every entry carries the hash of the one before it, and all {{ custody.entries | length }} fit. Nobody removed or changed an entry.{% else %}<strong class="critical">The chain is broken: {{ custody.reason }}. An entry was changed or removed.</strong>{% endif %}</p>
+  <table>
+    <thead><tr><th>Time (UTC)</th><th>Who</th><th>What</th></tr></thead>
+    <tbody>{% for entry in custody.entries %}<tr><td class="when">{{ entry.time | clock }}</td><td>{{ entry.who }}</td><td>{{ entry.what }}</td></tr>{% endfor %}</tbody>
+  </table>
+  <p class="soft">Hash of the last entry: <code>{{ custody.last }}</code></p>
+</section>
+
+<section>
+  <h2>How to read this</h2>
+  <p>Every file was copied into the case and hashed before and after. All examinations worked on that copy. The findings come from fixed rules, so each one is a hint that needs a person to judge it, and an empty list does not prove that nothing happened. Files that are encrypted, damaged or of an unknown format may hold more than what is listed here.</p>
+</section>
+</body>
+</html>
