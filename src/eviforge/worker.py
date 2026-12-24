@@ -291,37 +291,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-# Rev 3
-
-# Rev 9
-
-# Rev 13
-
-# Rev 14
-
-# Rev 16
-
-# Rev 26
-
-# Rev 28
-
-# Rev 29
-
-# Rev 31
-
-# Rev 52
-
-# Rev 54
-
-# Rev 59
-
-# Rev 64
-
-# Rev 70
-
-# Rev 84
-
-# Rev 86
-
-# Rev 90

@@ -49,92 +49,9 @@ package-dir = {"" = "src"}
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+eviforge = ["api/static/**/*", "api/templates/**/*", "ui/themes/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
-
-# Internal revision 5
-
-# Internal revision 7
-
-# Internal revision 8
-
-# Internal revision 16
-
-# Internal revision 18
-
-# Internal revision 25
-
-# Internal revision 31
-
-# Internal revision 41
-
-# Internal revision 42
-
-# Internal revision 43
-
-# Internal revision 44
-
-# Internal revision 45
-
-# Internal revision 48
-
-# Internal revision 51
-
-# Internal revision 55
-
-# Internal revision 57
-
-# Internal revision 60
-
-# Internal revision 61
-
-# Internal revision 65
-
-# Internal revision 68
-
-# Internal revision 71
-
-# Internal revision 72
-
-# Internal revision 76
-
-# Internal revision 80
-
-# Rev 2
-
-# Rev 5
-
-# Rev 6
-
-# Rev 10
-
-# Rev 17
-
-# Rev 20
-
-# Rev 37
-
-# Rev 40
-
-# Rev 43
-
-# Rev 45
-
-# Rev 47
-
-# Rev 56
-
-# Rev 61
-
-# Rev 65
-
-# Rev 66
-
-# Rev 80
-
-# Rev 89
-
-# Rev 93
-
-# Rev 94

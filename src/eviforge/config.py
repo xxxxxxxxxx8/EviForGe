@@ -74,31 +74,3 @@ def load_settings() -> Settings:
         bind_host=bind_host,
         bind_port=bind_port,
     )
-
-# Rev 21
-
-# Rev 25
-
-# Rev 27
-
-# Rev 35
-
-# Rev 39
-
-# Rev 48
-
-# Rev 49
-
-# Rev 50
-
-# Rev 53
-
-# Rev 62
-
-# Rev 68
-
-# Rev 73
-
-# Rev 79
-
-# Rev 88
