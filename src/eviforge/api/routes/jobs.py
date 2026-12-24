@@ -1,114 +1,50 @@
+from __future__ import annotations
+
+import json
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
-from eviforge.core.auth import ack_dependency, get_current_active_user, User
-from eviforge.config import load_settings
-from eviforge.core.db import create_session_factory
+from eviforge.api.deps import Db
+from eviforge.core.auth import ack_dependency, get_current_active_user
 from eviforge.core.models import Job, JobStatus
 
 router = APIRouter(dependencies=[Depends(ack_dependency), Depends(get_current_active_user)])
 
+
 class JobResponse(BaseModel):
     id: str
     case_id: str
-    evidence_id: Optional[str] = None
+    evidence_id: str | None = None
     tool: str
     status: JobStatus
     queued_at: datetime
-    started_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
-    stdout: Optional[str] = None
-    stderr: Optional[str] = None
-    result_preview: Optional[dict[str, Any]] = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    stdout: str | None = None
+    stderr: str | None = None
+    result_preview: dict[str, Any] | None = None
     output_files: list[str] = []
-    error: Optional[str] = None
+    error: str | None = None
 
-    model_config = ConfigDict(from_attributes=True)
+
+def _find(job_id: str, db: Db) -> Job:
+    job = db.get(Job, job_id)
+    if not job:
+        raise HTTPException(404, "Job not found")
+    return job
 
 
 @router.get("/{job_id}", response_model=JobResponse)
-def get_job_details(job_id: str, current_user: User = Depends(get_current_active_user)):
-    settings = load_settings()
-    SessionLocal = create_session_factory(settings.database_url)
-    
-    with SessionLocal() as session:
-        job = session.get(Job, job_id)
-        if not job:
-            raise HTTPException(status_code=404, detail="Job not found")
-        
-        import json
-
-        preview = None
-        if job.result_preview_json:
-            try:
-                preview = json.loads(job.result_preview_json)
-            except Exception:
-                preview = None
-
-        output_files: list[str] = []
-        if job.output_files_json:
-            try:
-                output_files = json.loads(job.output_files_json) or []
-            except Exception:
-                output_files = []
-
-        return JobResponse(
-            id=job.id,
-            case_id=job.case_id,
-            evidence_id=job.evidence_id,
-            tool=job.tool_name,
-            status=job.status,
-            queued_at=job.queued_at,
-            started_at=job.started_at,
-            completed_at=job.completed_at,
-            stdout=job.stdout_text,
-            stderr=job.stderr_text,
-            result_preview=preview,
-            output_files=output_files,
-            error=job.error_message,
-        )
+def get_job_details(job: Job = Depends(_find)):
+    return JobResponse(
+        id=job.id, case_id=job.case_id, evidence_id=job.evidence_id, tool=job.tool_name, status=job.status, queued_at=job.queued_at, started_at=job.started_at, completed_at=job.completed_at,
+        stdout=job.stdout_text, stderr=job.stderr_text, result_preview=json.loads(job.result_preview_json or "null"), output_files=json.loads(job.output_files_json or "[]"), error=job.error_message)
 
 
 @router.get("/{job_id}/result")
-def get_job_result(job_id: str, current_user: User = Depends(get_current_active_user)):
-    """
-    Lightweight result endpoint: returns preview + artifact paths.
-    The full raw result is stored in the DB and can be large; clients should
-    use artifact outputs for detailed review.
-    """
-    settings = load_settings()
-    SessionLocal = create_session_factory(settings.database_url)
-
-    with SessionLocal() as session:
-        job = session.get(Job, job_id)
-        if not job:
-            raise HTTPException(status_code=404, detail="Job not found")
-
-        import json
-
-        preview = None
-        if job.result_preview_json:
-            try:
-                preview = json.loads(job.result_preview_json)
-            except Exception:
-                preview = None
-
-        output_files: list[str] = []
-        if job.output_files_json:
-            try:
-                output_files = json.loads(job.output_files_json) or []
-            except Exception:
-                output_files = []
-
-        return {
-            "job_id": job.id,
-            "case_id": job.case_id,
-            "evidence_id": job.evidence_id,
-            "module": job.tool_name,
-            "status": job.status,
-            "result_preview": preview,
-            "output_files": output_files,
-        }
+def get_job_result(job: Job = Depends(_find)):
+    return {"job_id": job.id, "case_id": job.case_id, "evidence_id": job.evidence_id, "module": job.tool_name, "status": job.status,
+            "result_preview": json.loads(job.result_preview_json or "null"), "output_files": json.loads(job.output_files_json or "[]")}

@@ -1,59 +1,22 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends
 
 from eviforge.core.auth import ack_dependency, get_current_active_user
+from eviforge.worker import MODULE_REGISTRY, ensure_modules_registered
 
-router = APIRouter(
-    prefix="/modules",
-    tags=["modules"],
-    dependencies=[Depends(ack_dependency), Depends(get_current_active_user)],
-)
+router = APIRouter(prefix="/modules", tags=["modules"], dependencies=[Depends(ack_dependency), Depends(get_current_active_user)])
+
+
+def catalog() -> list[dict[str, Any]]:
+    ensure_modules_registered()
+    modules = [module() for module in MODULE_REGISTRY.values()]
+    return [{"name": module.name, "description": module.description, "requires_evidence": module.requires_evidence, "available": True} for module in modules]
 
 
 @router.get("/catalog")
-def modules_catalog() -> dict[str, list[dict[str, object]]]:
-    """
-    Return module registry metadata used by worker execution.
-
-    This keeps web/desktop UIs in sync with runtime capabilities without
-    hardcoding module names client-side.
-    """
-    out: list[dict[str, object]] = []
-    try:
-        from eviforge.worker import MODULE_REGISTRY, ensure_modules_registered
-
-        ensure_modules_registered()
-        for reg_name in sorted(MODULE_REGISTRY.keys()):
-            cls = MODULE_REGISTRY[reg_name]
-            try:
-                inst = cls()
-                out.append(
-                    {
-                        "name": getattr(inst, "name", reg_name),
-                        "description": getattr(inst, "description", ""),
-                        "requires_evidence": bool(getattr(inst, "requires_evidence", True)),
-                        "available": True,
-                    }
-                )
-            except Exception as exc:
-                out.append(
-                    {
-                        "name": reg_name,
-                        "description": f"Module unavailable in this runtime: {exc}",
-                        "requires_evidence": True,
-                        "available": False,
-                    }
-                )
-    except Exception as exc:
-        out.append(
-            {
-                "name": "module-registry",
-                "description": f"Failed to load module registry: {exc}",
-                "requires_evidence": False,
-                "available": False,
-            }
-        )
-
-    out.sort(key=lambda x: str(x.get("name") or ""))
-    return {"modules": out}
+def modules_catalog() -> dict[str, list[dict[str, Any]]]:
+    """Every module this server can run, in the order in which it would run them."""
+    return {"modules": catalog()}

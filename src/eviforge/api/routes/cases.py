@@ -1,249 +1,181 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict
+import shutil
+from collections import Counter, defaultdict
+from typing import Any
 
-from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import func
 
-from eviforge.core.auth import ack_dependency, get_current_active_user, require_roles
+from eviforge.api.deps import Admin, Db, Editor, TheCase, TheEvidence, note_down
 from eviforge.config import load_settings
-from eviforge.core.db import create_session_factory
-from eviforge.core.models import Case, Evidence, Job, JobStatus
-from eviforge.core.audit import audit_from_user
+from eviforge.core.auth import ack_dependency, get_current_active_user
+from eviforge.core.db import utcnow
 from eviforge.core.jobs import enqueue_job, execute_job_inline
+from eviforge.core.models import (
+    IOC, Case, ChainOfCustody, Entity, Event, Evidence, Finding, FindingStatus, IOCMatch, Job, JobStatus, Note, OSINTAction)
+from eviforge.modules.kinds import recognise
+from eviforge.worker import MODULE_REGISTRY, ensure_modules_registered, plan
 
 router = APIRouter(dependencies=[Depends(ack_dependency), Depends(get_current_active_user)])
+BUSY = (JobStatus.PENDING, JobStatus.RUNNING)
 
 
 class CaseCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    note: str | None = Field(None, max_length=20_000)
+
+
+class CaseChange(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    note: str | None = Field(None, max_length=20_000)
+    closed: bool | None = None
+
+
+class CaseDelete(BaseModel):
     name: str
-
-
-@router.get("")
-def list_cases():
-    settings = load_settings()
-    SessionLocal = create_session_factory(settings.database_url)
-    with SessionLocal() as session:
-        rows = session.query(Case).order_by(Case.created_at.desc()).all()
-        return [{"id": c.id, "name": c.name, "created_at": c.created_at.isoformat()} for c in rows]
-
-
-@router.get("/stats/overview")
-def case_overview_stats():
-    settings = load_settings()
-    SessionLocal = create_session_factory(settings.database_url)
-    with SessionLocal() as session:
-        cases = session.query(Case).count()
-        evidence = session.query(Evidence).count()
-        jobs_running = session.query(Job).filter(Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING])).count()
-        return {
-            "cases": cases,
-            "evidence": evidence,
-            "jobs_running": jobs_running,
-        }
-
-
-@router.post("")
-def create_case(request: Request, req: CaseCreate, _user=Depends(require_roles("admin", "analyst"))):
-    settings = load_settings()
-    SessionLocal = create_session_factory(settings.database_url)
-
-    settings.vault_dir.mkdir(parents=True, exist_ok=True)
-
-    with SessionLocal() as session:
-        case = Case(name=req.name)
-        session.add(case)
-        session.commit()
-
-        case_id = case.id
-        case_name = case.name
-        created_at = case.created_at
-
-    case_vault = settings.vault_dir / case_id
-    (case_vault / "evidence").mkdir(parents=True, exist_ok=True)
-    (case_vault / "artifacts").mkdir(parents=True, exist_ok=True)
-    (case_vault / "manifests").mkdir(parents=True, exist_ok=True)
-
-    from eviforge.core.custody import append_entry
-
-    append_entry(
-        case_vault / "chain_of_custody.log",
-        actor="system",
-        action="case.create",
-        details={"case_id": case_id, "name": case_name},
-    )
-
-    # Audit (best-effort)
-    try:
-        with SessionLocal() as session:
-            audit_from_user(
-                session,
-                action="case.create",
-                user=_user,
-                request=request,
-                case_id=case_id,
-                details={"name": case_name},
-            )
-            session.commit()
-    except Exception:
-        pass
-
-    return {"id": case_id, "name": case_name, "created_at": created_at.isoformat()}
-
-
-@router.get("/{case_id}")
-def get_case(case_id: str):
-    settings = load_settings()
-    SessionLocal = create_session_factory(settings.database_url)
-    with SessionLocal() as session:
-        case = session.get(Case, case_id)
-        if not case:
-            from fastapi import HTTPException
-            raise HTTPException(status_code=404, detail="Case not found")
-        return {
-            "id": case.id,
-            "name": case.name,
-            "created_at": case.created_at.isoformat(),
-            "path": str(settings.vault_dir / case.id)
-        }
 
 
 class JobSubmission(BaseModel):
     module: str
     evidence_id: str | None = None
-    params: Dict[str, Any] = {}
+    params: dict[str, Any] = {}
 
 
-def _module_requirements() -> dict[str, bool]:
-    """
-    Build module support map dynamically from worker registry so newly added
-    modules become runnable without editing this route.
-    """
-    try:
-        from eviforge.worker import MODULE_REGISTRY, ensure_modules_registered
+def _clean(name: str) -> str:
+    name = " ".join(name.split())
+    if not name:
+        raise HTTPException(422, "Give the case a name")
+    return name
 
-        ensure_modules_registered()
-        out: dict[str, bool] = {}
-        for name, cls in MODULE_REGISTRY.items():
-            try:
-                out[name] = bool(getattr(cls(), "requires_evidence", True))
-            except Exception:
-                out[name] = True
-        return out
-    except Exception:
-        # Conservative fallback: keep current known module set.
-        return {
-            "inventory": True,
-            "strings": True,
-            "timeline": True,
-            "parse_text": True,
-            "exif": True,
-            "triage": True,
-            "yara": True,
-            "pcap": True,
-            "evtx": True,
-            "registry": True,
-            "browser": True,
-            "email": True,
-            "bulk": True,
-            "carve": True,
-            "verify": True,
-            "report": False,
-        }
+
+def _in_words(case: Case) -> dict[str, Any]:
+    return {"id": case.id, "name": case.name, "note": case.note, "created_at": case.created_at.isoformat(), "closed_at": case.closed_at.isoformat() if case.closed_at else None}
+
+
+@router.get("")
+def list_cases(db: Db):
+    exhibits = dict(db.query(Evidence.case_id, func.count()).group_by(Evidence.case_id).all())
+    busy = dict(db.query(Job.case_id, func.count()).filter(Job.status.in_(BUSY)).group_by(Job.case_id).all())
+    levels: dict[str, Counter] = defaultdict(Counter)
+    for case_id, severity, number in db.query(Finding.case_id, Finding.severity, func.count()).filter(Finding.status != FindingStatus.CLOSED).group_by(Finding.case_id, Finding.severity):
+        levels[case_id][severity.value] = number
+    return [{**_in_words(case), "evidence": exhibits.get(case.id, 0), "findings": dict(levels[case.id]), "jobs_running": busy.get(case.id, 0)}
+            for case in db.query(Case).order_by(Case.created_at.desc())]
+
+
+@router.get("/stats/overview")
+def case_overview_stats(db: Db):
+    return {"cases": db.query(Case).count(), "evidence": db.query(Evidence).count(), "jobs_running": db.query(Job).filter(Job.status.in_(BUSY)).count()}
+
+
+@router.post("")
+def create_case(request: Request, new: CaseCreate, db: Db, user: Editor):
+    case = Case(name=_clean(new.name), note=(new.note or "").strip() or None)
+    db.add(case)
+    db.commit()
+    for folder in ("evidence", "artifacts", "manifests"):
+        (load_settings().vault_dir / case.id / folder).mkdir(parents=True, exist_ok=True)
+    note_down(db, request, user, "case.create", case_id=case.id, custody=True, name=case.name)
+    return _in_words(case)
+
+
+@router.get("/{case_id}")
+def get_case(case: TheCase):
+    return {**_in_words(case), "path": str(load_settings().vault_dir / case.id)}
+
+
+@router.patch("/{case_id}")
+def change_case(request: Request, case: TheCase, change: CaseChange, db: Db, user: Editor):
+    told: dict[str, Any] = {}
+    if change.name is not None:
+        case.name = told["name"] = _clean(change.name)
+    if change.note is not None:
+        case.note = change.note.strip() or None
+        told["note"] = "changed"
+    if change.closed is not None:
+        case.closed_at = utcnow() if change.closed else None
+        told["closed"] = change.closed
+    db.commit()
+    note_down(db, request, user, "case.change", case_id=case.id, custody=True, **told)
+    return _in_words(case)
+
+
+@router.delete("/{case_id}")
+def delete_case(request: Request, case: TheCase, sure: CaseDelete, db: Db, user: Admin):
+    """Remove a case with all its evidence. The name has to be typed again, because nothing brings it back."""
+    if sure.name != case.name:
+        raise HTTPException(400, "The name does not match, so nothing was deleted")
+    if db.query(Job).filter(Job.case_id == case.id, Job.status == JobStatus.RUNNING).count():
+        raise HTTPException(409, "A module is still working on this case. Wait until it is done")
+    number, name = case.id, case.name
+    for table in (IOCMatch, Entity, IOC, Finding, Event, Note, OSINTAction, Job, ChainOfCustody, Evidence):
+        db.query(table).filter_by(case_id=number).delete()
+    db.delete(case)
+    db.commit()
+    folder = load_settings().vault_dir / number
+    for file in (folder / "evidence").glob("*/*"):
+        file.chmod(0o600)
+    shutil.rmtree(folder, ignore_errors=True)
+    note_down(db, request, user, "case.delete", case_id=number, name=name)
+    return {"deleted": number, "left_over": folder.exists()}
 
 
 @router.get("/{case_id}/jobs")
-def list_case_jobs(case_id: str):
-    settings = load_settings()
-    SessionLocal = create_session_factory(settings.database_url)
-    with SessionLocal() as session:
-        jobs = session.query(Job).filter(Job.case_id == case_id).order_by(Job.created_at.desc()).all()
-        
-        res = []
-        for j in jobs:
-            output_files = []
-            if j.output_files_json:
-                try:
-                    output_files = json.loads(j.output_files_json) or []
-                except Exception:
-                    output_files = []
+def list_case_jobs(case: TheCase, db: Db):
+    return [
+        {"id": job.id, "module": job.tool_name, "evidence_id": job.evidence_id, "status": job.status, "created_at": job.created_at.isoformat(),
+         "seconds": round((job.completed_at - job.started_at).total_seconds(), 1) if job.completed_at and job.started_at else None,
+         "output_files": json.loads(job.output_files_json or "[]"), "result": json.loads(job.result_preview_json or "null"), "error": job.error_message}
+        for job in db.query(Job).filter_by(case_id=case.id).order_by(Job.created_at.desc())]
 
-            res.append({
-                "id": j.id,
-                "module": j.tool_name,
-                "status": j.status,
-                "created_at": j.created_at.isoformat(),
-                "output_files": output_files,
-                "error": j.error_message
-            })
-        return res
+
+def _start(jobs: list[Job]) -> None:
+    for job in jobs:
+        if (job.rq_job_id or "").startswith("inline:"):
+            execute_job_inline(job.id, async_mode=True)
 
 
 @router.post("/{case_id}/jobs")
-def create_case_job(request: Request, case_id: str, req: JobSubmission, _user=Depends(require_roles("admin", "analyst"))):
-    settings = load_settings()
-    SessionLocal = create_session_factory(settings.database_url)
-    with SessionLocal() as session:
-        case = session.get(Case, case_id)
-        if not case:
-            from fastapi import HTTPException
-            raise HTTPException(status_code=404, detail="Case not found")
+def create_case_job(request: Request, case: TheCase, new: JobSubmission, db: Db, user: Editor):
+    ensure_modules_registered()
+    if new.module not in MODULE_REGISTRY:
+        raise HTTPException(400, "Unsupported module")
+    if MODULE_REGISTRY[new.module]().requires_evidence and not new.evidence_id:
+        raise HTTPException(400, "evidence_id is required for this module")
+    options = {**new.params, "actor": user.username}
+    if new.evidence_id:
+        evidence = db.get(Evidence, new.evidence_id)
+        if not evidence or evidence.case_id != case.id:
+            raise HTTPException(404, "Evidence not found")
+        options["evidence_id"] = new.evidence_id
+    job = enqueue_job(db, load_settings(), case.id, new.module, options)
+    note_down(db, request, user, "job.enqueue", case_id=case.id, evidence_id=new.evidence_id, job_id=job.id, custody=True, module=new.module)
+    _start([job])
+    return {"id": job.id, "status": job.status, "module": job.tool_name, "created_at": job.created_at.isoformat()}
 
-        module_requires_evidence = _module_requirements()
-        if req.module not in module_requires_evidence:
-            from fastapi import HTTPException
-            raise HTTPException(status_code=400, detail="Unsupported module")
-        if module_requires_evidence[req.module] and not req.evidence_id:
-            from fastapi import HTTPException
-            raise HTTPException(status_code=400, detail="evidence_id is required for this module")
 
-        params = req.params.copy()
-        if req.evidence_id:
-            params["evidence_id"] = req.evidence_id
-        params["actor"] = getattr(_user, "username", "api")
-        
-        try:
-            job = enqueue_job(session, settings, case_id, req.module, params)
-            session.commit()
+def examine(request: Request, db: Db, user: Editor, evidence: Evidence) -> list[Job]:
+    """Run every module that has something to say about this kind of file."""
+    kind = recognise(load_settings().vault_dir / evidence.path)
+    waiting = {job.tool_name for job in db.query(Job).filter(Job.evidence_id == evidence.id, Job.status.in_(BUSY))}
+    names = [name for name in plan(kind) if name not in waiting]
+    jobs = [enqueue_job(db, load_settings(), evidence.case_id, name, {"evidence_id": evidence.id, "actor": user.username}) for name in names]
+    note_down(db, request, user, "evidence.examine", case_id=evidence.case_id, evidence_id=evidence.id, custody=True, modules=names)
+    _start(jobs)
+    return jobs
 
-            # File-based custody chain (vault/<case_id>/chain_of_custody.log)
-            try:
-                from eviforge.core.custody import append_entry
 
-                append_entry(
-                    settings.vault_dir / case_id / "chain_of_custody.log",
-                    actor=params["actor"],
-                    action="job.enqueue",
-                    details={"job_id": job.id, "module": req.module, "evidence_id": req.evidence_id},
-                )
-            except Exception:
-                pass
+@router.post("/{case_id}/evidence/{evidence_id}/examine")
+def examine_evidence(request: Request, evidence: TheEvidence, db: Db, user: Editor):
+    return {"jobs": [{"id": job.id, "module": job.tool_name} for job in examine(request, db, user, evidence)]}
 
-            try:
-                audit_from_user(
-                    session,
-                    action="job.submit",
-                    user=_user,
-                    request=request,
-                    case_id=case_id,
-                    evidence_id=req.evidence_id,
-                    job_id=job.id,
-                    details={"module": req.module},
-                )
-                session.commit()
-            except Exception:
-                pass
 
-            if (job.rq_job_id or "").startswith("inline:"):
-                execute_job_inline(job.id, async_mode=True)
-
-            return {
-                "id": job.id,
-                "status": job.status,
-                "module": job.tool_name,
-                "created_at": job.created_at.isoformat(),
-            }
-        except Exception as e:
-            from fastapi import HTTPException
-            raise HTTPException(status_code=500, detail=str(e))
+@router.post("/{case_id}/examine")
+def examine_case(request: Request, case: TheCase, db: Db, user: Editor):
+    """Examine everything that nobody has examined yet."""
+    done = {row.evidence_id for row in db.query(Job.evidence_id).filter(Job.case_id == case.id, Job.tool_name == "inventory")}
+    fresh = [row for row in db.query(Evidence).filter_by(case_id=case.id).order_by(Evidence.ingested_at) if row.id not in done]
+    return {"evidence": len(fresh), "jobs": sum(len(examine(request, db, user, row)) for row in fresh)}

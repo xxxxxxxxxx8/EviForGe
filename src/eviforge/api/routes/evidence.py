@@ -1,141 +1,86 @@
 from __future__ import annotations
 
+import json
 import os
 import uuid
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from eviforge.core.auth import ack_dependency, get_current_active_user, require_roles, User
+from eviforge.api.deps import Admin, Db, Editor, TheCase, TheEvidence, note_down, numbers_of
 from eviforge.config import load_settings
-from eviforge.core.db import create_session_factory, get_setting
-from eviforge.core.models import Case, Evidence
+from eviforge.core.auth import ack_dependency, get_current_active_user
+from eviforge.core.db import get_setting
 from eviforge.core.ingest import ingest_file
-from eviforge.core.audit import audit_from_user
+from eviforge.core.models import Evidence, Finding, FindingStatus, Job, JobStatus
+from eviforge.modules.kinds import recognise
 
 router = APIRouter(dependencies=[Depends(ack_dependency), Depends(get_current_active_user)])
+LARGEST_UPLOAD = 1 << 30
 
 
 class IngestRequest(BaseModel):
-    filename: str  # File must be in the configured /import directory
+    filename: str
 
 
-def _get_import_root() -> Path:
-    import_root = Path(os.getenv("EVIFORGE_IMPORT_DIR", "/import"))
-    if not import_root.exists():
-        import_root = Path.cwd() / "import"
-    return import_root
+class FromArtifact(BaseModel):
+    path: str
 
 
-def _safe_leaf_filename(raw: str) -> str:
-    filename = raw.strip()
-    if not filename or filename != Path(filename).name or "/" in filename or "\\" in filename:
-        raise HTTPException(status_code=400, detail="Invalid filename")
-    return filename
+class EvidenceChange(BaseModel):
+    note: str = Field(max_length=20_000)
+
+
+def _import_folder() -> Path:
+    folder = Path(os.getenv("EVIFORGE_IMPORT_DIR", "/import"))
+    return folder if folder.exists() else Path.cwd() / "import"
 
 
 @router.get("/{case_id}/import-files")
-def list_import_files(case_id: str):
-    """
-    List top-level files available in the import directory for UI selection.
-    """
-    settings = load_settings()
-    SessionLocal = create_session_factory(settings.database_url)
-    with SessionLocal() as session:
-        case = session.get(Case, case_id)
-        if not case:
-            raise HTTPException(status_code=404, detail="Case not found")
-
-    import_root = _get_import_root()
-    if not import_root.exists():
-        return {"root": str(import_root), "files": []}
-
-    files: list[dict] = []
-    for child in sorted(import_root.iterdir(), key=lambda p: p.name.lower()):
-        try:
-            if not child.is_file():
-                continue
-            st = child.stat()
-            files.append(
-                {
-                    "name": child.name,
-                    "size": st.st_size,
-                    "mtime": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
-                }
-            )
-        except Exception:
-            continue
-    return {"root": str(import_root), "files": files}
+def list_import_files(case: TheCase):
+    """Files that wait in the import folder. Large disk images are quicker that way than through a browser."""
+    folder = _import_folder()
+    files = []
+    for path in sorted(folder.iterdir(), key=lambda path: path.name.lower()) if folder.exists() else []:
+        if path.is_file():
+            about = path.stat()
+            files.append({"name": path.name, "size": about.st_size, "mtime": datetime.fromtimestamp(about.st_mtime, timezone.utc).isoformat()})
+    return {"root": str(folder), "files": files}
 
 
-def _ingest_from_import(
-    request: Request, *, case_id: str, filename: str, user: User
-) -> dict:
-    settings = load_settings()
+def _short(evidence: Evidence) -> dict[str, Any]:
+    return {"id": evidence.id, "name": Path(evidence.path).name, "kind": evidence.kind, "md5": evidence.md5, "sha256": evidence.sha256, "size": evidence.size_bytes}
 
-    import_root = _get_import_root()
-    filename = _safe_leaf_filename(filename)
-    source_path = (import_root / filename).resolve()
 
+def _add(request: Request, db: Db, user: Editor, case_id: str, source: Path, action: str, **more: Any) -> dict[str, Any]:
     try:
-        import_root_resolved = import_root.resolve()
-    except Exception:
-        import_root_resolved = import_root
-
-    if import_root_resolved not in source_path.parents and source_path != import_root_resolved:
-        raise HTTPException(status_code=403, detail="Access denied")
-
-    if not source_path.exists() or not source_path.is_file():
-        raise HTTPException(status_code=404, detail=f"File not found in import directory: {filename}")
-        
-    SessionLocal = create_session_factory(settings.database_url)
-    with SessionLocal() as session:
-        # Verify case exists
-        case = session.get(Case, case_id)
-        if not case:
-            raise HTTPException(status_code=404, detail="Case not found")
-        
-        try:
-            evidence = ingest_file(session, settings, case_id, source_path, user=user.username)
-
-            try:
-                audit_from_user(
-                    session,
-                    action="evidence.ingest",
-                    user=user,
-                    request=request,
-                    case_id=case_id,
-                    evidence_id=evidence.id,
-                    details={"filename": filename, "sha256": evidence.sha256, "md5": evidence.md5, "size": evidence.size_bytes},
-                )
-            except Exception:
-                pass
-
-            session.commit()
-            return {
-                "id": evidence.id,
-                "name": Path(evidence.path).name,
-                "md5": evidence.md5,
-                "sha256": evidence.sha256,
-                "size": evidence.size_bytes
-            }
-        except Exception as e:
-            session.rollback()
-            raise HTTPException(status_code=500, detail=str(e))
+        evidence = ingest_file(db, load_settings(), case_id, source, user=user.username, **more)
+        db.commit()
+    except (OSError, ValueError) as error:
+        db.rollback()
+        raise HTTPException(500, f"The file could not be added: {error}") from error
+    note_down(db, request, user, action, case_id=case_id, evidence_id=evidence.id, filename=Path(evidence.path).name, sha256=evidence.sha256, md5=evidence.md5, size=evidence.size_bytes)
+    return _short(evidence)
 
 
 @router.post("/{case_id}/evidence")
-def ingest_evidence(request: Request, case_id: str, req: IngestRequest, _user: User = Depends(require_roles("admin", "analyst"))):
-    return _ingest_from_import(request, case_id=case_id, filename=req.filename, user=_user)
-
-
 @router.post("/{case_id}/evidence/ingest")
-def ingest_evidence_alias(request: Request, case_id: str, req: IngestRequest, _user: User = Depends(require_roles("admin", "analyst"))):
-    # Alias for API clients that expect /evidence/ingest
-    return _ingest_from_import(request, case_id=case_id, filename=req.filename, user=_user)
+def ingest_evidence(request: Request, case: TheCase, wanted: IngestRequest, db: Db, user: Editor):
+    name = wanted.filename.strip()
+    if not name or name in {".", ".."} or "/" in name or "\\" in name:
+        raise HTTPException(400, "Invalid filename")
+    folder = _import_folder().resolve()
+    source = (folder / name).resolve()
+    if folder not in source.parents:
+        raise HTTPException(403, "Access denied")
+    if not source.is_file():
+        raise HTTPException(404, f"There is no {name} in the import folder")
+    return _add(request, db, user, case.id, source, "evidence.ingest")
 
 
 def _upload_name(raw: str | None) -> str:
@@ -146,186 +91,102 @@ def _upload_name(raw: str | None) -> str:
     return "" if name in {".", ".."} else name
 
 
+def _largest(db: Db) -> int:
+    chosen = os.getenv("EVIFORGE_MAX_UPLOAD_BYTES") or get_setting(db, "max_upload_bytes")
+    return int(chosen) if chosen and int(chosen) > 0 else LARGEST_UPLOAD
+
+
 @router.post("/{case_id}/evidence/upload")
-def upload_evidence(
-    request: Request,
-    case_id: str,
-    file: UploadFile = File(...),
-    _user: User = Depends(require_roles("admin", "analyst")),
-):
-    settings = load_settings()
-    SessionLocal = create_session_factory(settings.database_url)
-
-    # Uploads can be huge; encourage ingest from /import for very large files.
-    max_env = os.getenv("EVIFORGE_MAX_UPLOAD_BYTES")
-    max_bytes: int | None = int(max_env) if max_env else None
-    if max_bytes is None:
-        try:
-            with SessionLocal() as s:
-                v = get_setting(s, "max_upload_bytes")
-            if isinstance(v, int) and v > 0:
-                max_bytes = v
-        except Exception:
-            max_bytes = None
-    if max_bytes is None:
-        max_bytes = 1024 * 1024 * 1024  # 1 GiB default
-
-    safe_name = _upload_name(file.filename)
-    if not safe_name:
-        raise HTTPException(status_code=400, detail="Missing filename")
-
-    upload_dir = settings.data_dir / "uploads"
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    tmp_path = upload_dir / f"{uuid.uuid4()}.upload"
-    total = 0
-
+def upload_evidence(request: Request, case: TheCase, db: Db, user: Editor, file: UploadFile = File(...), modified: float | None = Form(None)):
+    """Add a file from the analyst's computer. Browsers know when it was last changed, so the page sends that along (in milliseconds)."""
+    name, most = _upload_name(file.filename), _largest(db)
+    if not name:
+        raise HTTPException(400, "Missing filename")
+    folder = load_settings().data_dir / "uploads"
+    folder.mkdir(parents=True, exist_ok=True)
+    waiting, size = folder / f"{uuid.uuid4()}.upload", 0
     try:
-        with tmp_path.open("wb") as out:
-            while True:
-                chunk = file.file.read(1024 * 1024)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > max_bytes:
-                    raise HTTPException(status_code=413, detail=f"Upload too large (>{max_bytes} bytes). Use /import ingest instead.")
-                out.write(chunk)
+        with waiting.open("wb") as out:
+            while block := file.file.read(1 << 20):
+                size += len(block)
+                if size > most:
+                    raise HTTPException(413, f"The file is larger than the limit of {most:,} bytes. Put it into the import folder instead")
+                out.write(block)
+        changed = modified / 1000 if modified and 0 < modified < 32503680000000 else 0
+        os.utime(waiting, (changed, changed))
+        return _add(request, db, user, case.id, waiting, "evidence.upload", filename=name, origin=f"upload of {name}")
     finally:
-        try:
-            file.file.close()
-        except Exception:
-            pass
+        file.file.close()
+        waiting.unlink(missing_ok=True)
 
-    with SessionLocal() as session:
-        case = session.get(Case, case_id)
-        if not case:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except Exception:
-                pass
-            raise HTTPException(status_code=404, detail="Case not found")
 
-        try:
-            evidence = ingest_file(session, settings, case_id, tmp_path, user=_user.username, filename=safe_name)
-            try:
-                audit_from_user(
-                    session,
-                    action="evidence.upload",
-                    user=_user,
-                    request=request,
-                    case_id=case_id,
-                    evidence_id=evidence.id,
-                    details={"filename": safe_name, "size": evidence.size_bytes, "sha256": evidence.sha256, "md5": evidence.md5},
-                )
-            except Exception:
-                pass
-            session.commit()
-            return {
-                "id": evidence.id,
-                "name": Path(evidence.path).name,
-                "md5": evidence.md5,
-                "sha256": evidence.sha256,
-                "size": evidence.size_bytes,
-            }
-        except HTTPException:
-            session.rollback()
-            raise
-        except Exception as e:
-            session.rollback()
-            raise HTTPException(status_code=500, detail=str(e))
-        finally:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except Exception:
-                pass
+@router.post("/{case_id}/evidence/from-artifact")
+def promote_artifact(request: Request, case: TheCase, wanted: FromArtifact, db: Db, user: Editor):
+    """Make a recovered file an exhibit of its own, so that every module can look at it."""
+    from eviforge.api.routes.artifacts import safe_artifact_path
+
+    source = safe_artifact_path(case.id, wanted.path)
+    if not source.is_file():
+        raise HTTPException(404, "File not found")
+    numbers = numbers_of(db, case.id)
+    owner = next((number for key, number in numbers.items() if key in wanted.path), None)
+    return _add(request, db, user, case.id, source, "evidence.ingest", origin=f"exhibit {owner}, {wanted.path.split('/')[0]}" if owner else wanted.path)
+
+
+def _kind_of(evidence: Evidence, db: Db) -> str:
+    """Evidence from older versions has no kind yet."""
+    if not evidence.kind:
+        path = load_settings().vault_dir / evidence.path
+        evidence.kind = recognise(path).name if path.is_file() else "Missing file"
+        db.commit()
+    return evidence.kind
+
+
+def _full(evidence: Evidence, number: int, db: Db) -> dict[str, Any]:
+    return {"id": evidence.id, "number": number, "filename": Path(evidence.path).name, "kind": _kind_of(evidence, db), "size": evidence.size_bytes, "ingested_at": evidence.ingested_at.isoformat(),
+            "hashes": {"sha256": evidence.sha256, "md5": evidence.md5}, "vault_relpath": evidence.path, "note": evidence.note, "origin": evidence.origin}
 
 
 @router.get("/{case_id}/evidence")
-def list_case_evidence(case_id: str):
-    settings = load_settings()
-    SessionLocal = create_session_factory(settings.database_url)
-    
-    with SessionLocal() as session:
-        ev_items = session.query(Evidence).filter(Evidence.case_id == case_id).order_by(Evidence.ingested_at.desc()).all()
-        
-        res = []
-        for ev in ev_items:
-            res.append({
-                "id": ev.id,
-                "filename": Path(ev.path).name,
-                "size": ev.size_bytes,
-                "ingested_at": ev.ingested_at.isoformat(),
-                "hashes": {"sha256": ev.sha256, "md5": ev.md5},
-                "vault_relpath": ev.path
-            })
-        return res
+def list_case_evidence(case: TheCase, db: Db):
+    numbers = numbers_of(db, case.id)
+    levels: dict[str, Counter] = {}
+    for row in db.query(Finding).filter(Finding.case_id == case.id, Finding.status != FindingStatus.CLOSED):
+        levels.setdefault(row.evidence_id or "", Counter())[row.severity.value] += 1
+    jobs: dict[str, Counter] = {}
+    for row in db.query(Job).filter_by(case_id=case.id):
+        jobs.setdefault(row.evidence_id or "", Counter())[row.status.value] += 1
+    rows = db.query(Evidence).filter_by(case_id=case.id).order_by(Evidence.ingested_at, Evidence.id)
+    return [{**_full(row, numbers[row.id], db), "findings": levels.get(row.id, {}), "examined": row.id in jobs,
+             "running": jobs.get(row.id, Counter())[JobStatus.PENDING.value] + jobs.get(row.id, Counter())[JobStatus.RUNNING.value]} for row in rows]
 
 
 @router.get("/{case_id}/evidence/{evidence_id}")
-def get_evidence_details(case_id: str, evidence_id: str):
-    settings = load_settings()
-    SessionLocal = create_session_factory(settings.database_url)
+def get_evidence_details(evidence: TheEvidence, db: Db):
+    """An exhibit with the short result of every module that looked at it."""
+    results: dict[str, dict[str, Any]] = {}
+    for job in db.query(Job).filter_by(evidence_id=evidence.id).order_by(Job.created_at):
+        about = json.loads(job.result_preview_json or "{}")
+        results[job.tool_name] = {"module": job.tool_name, "job_id": job.id, "status": job.status.value, "skipped": about.get("status") == "skipped", "summary": about.get("summary") or about.get("reason") or job.error_message,
+                                  "findings": about.get("findings", 0), "output_files": json.loads(job.output_files_json or "[]")}
+    return {**_full(evidence, numbers_of(db, evidence.case_id)[evidence.id], db), "case_id": evidence.case_id, "results": list(results.values())}
 
-    with SessionLocal() as session:
-        ev = session.get(Evidence, evidence_id)
-        if not ev or ev.case_id != case_id:
-            raise HTTPException(status_code=404, detail="Evidence not found")
 
-        manifest_path = settings.vault_dir / case_id / "manifests" / f"{evidence_id}.manifest.jsonl"
-        manifest_rel = None
-        if manifest_path.exists():
-            try:
-                manifest_rel = str(manifest_path.relative_to(settings.vault_dir / case_id))
-            except Exception:
-                manifest_rel = str(manifest_path)
-
-        return {
-            "id": ev.id,
-            "case_id": ev.case_id,
-            "filename": Path(ev.path).name,
-            "vault_relpath": ev.path,
-            "size": ev.size_bytes,
-            "ingested_at": ev.ingested_at.isoformat(),
-            "hashes": {"sha256": ev.sha256, "md5": ev.md5},
-            "manifest": {"available": manifest_rel is not None, "path": manifest_rel},
-        }
+@router.patch("/{case_id}/evidence/{evidence_id}")
+def change_evidence(request: Request, evidence: TheEvidence, change: EvidenceChange, db: Db, user: Editor):
+    evidence.note = change.note.strip() or None
+    db.commit()
+    note_down(db, request, user, "evidence.note", case_id=evidence.case_id, evidence_id=evidence.id, custody=True, filename=Path(evidence.path).name)
+    return _full(evidence, numbers_of(db, evidence.case_id)[evidence.id], db)
 
 
 @router.get("/{case_id}/evidence/{evidence_id}/download")
-def download_evidence(
-    request: Request,
-    case_id: str,
-    evidence_id: str,
-    _user: User = Depends(require_roles("admin")),
-):
-    settings = load_settings()
-    SessionLocal = create_session_factory(settings.database_url)
-
-    with SessionLocal() as session:
-        ev = session.get(Evidence, evidence_id)
-        if not ev or ev.case_id != case_id:
-            raise HTTPException(status_code=404, detail="Evidence not found")
-
-        case_root = (settings.vault_dir / case_id).resolve()
-        evidence_root = (case_root / "evidence").resolve()
-        target = (settings.vault_dir / ev.path).resolve()
-
-        if evidence_root not in target.parents:
-            raise HTTPException(status_code=403, detail="Access denied")
-        if not target.exists() or not target.is_file():
-            raise HTTPException(status_code=404, detail="Evidence file missing from vault")
-
-        try:
-            audit_from_user(
-                session,
-                action="evidence.download",
-                user=_user,
-                request=request,
-                case_id=case_id,
-                evidence_id=evidence_id,
-                details={"path": ev.path},
-            )
-            session.commit()
-        except Exception:
-            pass
-
-        return FileResponse(path=str(target), filename=target.name)
+def download_evidence(request: Request, evidence: TheEvidence, db: Db, user: Admin):
+    vault = load_settings().vault_dir
+    path = (vault / evidence.path).resolve()
+    if (vault / evidence.case_id / "evidence").resolve() not in path.parents:
+        raise HTTPException(403, "Access denied")
+    if not path.is_file():
+        raise HTTPException(404, "Evidence file missing from vault")
+    note_down(db, request, user, "evidence.download", case_id=evidence.case_id, evidence_id=evidence.id, custody=True, filename=path.name)
+    return FileResponse(path, filename=path.name, media_type="application/octet-stream")

@@ -1,0 +1,65 @@
+"""What most routes need: a database session, the case from the address, and a note in the audit log."""
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from typing import Annotated, Any
+
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy.orm import Session
+
+from eviforge.config import load_settings
+from eviforge.core.audit import audit_from_user
+from eviforge.core.auth import User, require_roles
+from eviforge.core.custody import append_entry
+from eviforge.core.db import create_session_factory
+from eviforge.core.models import Case, Evidence
+
+logger = logging.getLogger(__name__)
+
+
+def open_db() -> Iterator[Session]:
+    with create_session_factory(load_settings().database_url)() as session:
+        yield session
+
+
+Db = Annotated[Session, Depends(open_db)]
+Editor = Annotated[User, Depends(require_roles("admin", "analyst"))]
+Admin = Annotated[User, Depends(require_roles("admin"))]
+
+
+def find_case(case_id: str, db: Db) -> Case:
+    case = db.get(Case, case_id)
+    if not case:
+        raise HTTPException(404, "Case not found")
+    return case
+
+
+TheCase = Annotated[Case, Depends(find_case)]
+
+
+def find_evidence(case_id: str, evidence_id: str, db: Db) -> Evidence:
+    evidence = db.get(Evidence, evidence_id)
+    if not evidence or evidence.case_id != case_id:
+        raise HTTPException(404, "Evidence not found")
+    return evidence
+
+
+TheEvidence = Annotated[Evidence, Depends(find_evidence)]
+
+
+def numbers_of(db: Session, case_id: str) -> dict[str, int]:
+    """The number on the yellow marker of every exhibit: the order in which they were added."""
+    rows = db.query(Evidence.id).filter_by(case_id=case_id).order_by(Evidence.ingested_at, Evidence.id)
+    return {row.id: number for number, row in enumerate(rows, 1)}
+
+
+def note_down(db: Session, request: Request, user: User, action: str, *, case_id: str | None = None, evidence_id: str | None = None, job_id: str | None = None,
+              custody: bool = False, **details: Any) -> None:
+    """Every action goes to the audit log. With custody=True also to the chain of custody of the case."""
+    audit_from_user(db, action=action, user=user, request=request, case_id=case_id, evidence_id=evidence_id, job_id=job_id, details=details)
+    db.commit()
+    if custody and case_id:
+        if evidence_id:
+            details["evidence_id"] = evidence_id
+        append_entry(load_settings().vault_dir / case_id / "chain_of_custody.log", actor=user.username, action=action, details=details)
