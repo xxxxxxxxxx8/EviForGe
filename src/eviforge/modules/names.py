@@ -32,6 +32,12 @@ def trick(name: str) -> str | None:
     return None
 
 
+def safe_name(name: str, most: int = 120) -> str:
+    """A name for a recovered file that every system accepts. Its end says more than its beginning."""
+    plain = re.sub(r"[^\w.+-]+", "_", leaf(name)).encode("utf-8", "ignore")[-most:]
+    return plain.decode("utf-8", "ignore").lstrip(".") or "file"
+
+
 def visible(name: str) -> str:
     """A name that is safe to print, with invisible characters written out."""
     return "".join(char if char.isprintable() and char != BACKWARDS else f"<U+{ord(char):04X}>" for char in name)
