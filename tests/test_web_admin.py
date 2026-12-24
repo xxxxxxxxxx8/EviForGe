@@ -44,7 +44,7 @@ def test_web_admin_page_renders(client: TestClient) -> None:
     _login(client)
     r = client.get("/web/admin")
     assert r.status_code == 200
-    assert "System Administration" in r.text
+    assert "Defensive Operations Console" in r.text
     assert "System Audit Log" in r.text
     assert "Forensic Modules" in r.text
     assert "inventory" in r.text

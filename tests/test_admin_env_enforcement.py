@@ -47,4 +47,4 @@ def test_env_admin_is_upgraded_and_usable(tmp_path: Path, monkeypatch) -> None:
 
         r = client.get("/web/admin")
         assert r.status_code == 200
-        assert "System Administration" in r.text
+        assert "Defensive Operations Console" in r.text
