@@ -4,10 +4,10 @@ import enum
 from datetime import datetime
 import uuid
 
-from sqlalchemy import String, DateTime, ForeignKey, Text, Enum, Integer, BigInteger, JSON, Float
+from sqlalchemy import String, ForeignKey, Text, Enum, Integer, BigInteger, JSON, Float
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from eviforge.core.db import Base, utcnow
+from eviforge.core.db import Base, utcnow, UtcDateTime
 
 
 class JobStatus(str, enum.Enum):
@@ -24,7 +24,7 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(String(200), nullable=False)
     role: Mapped[str] = mapped_column(String(20), default="analyst") # admin, analyst, viewer
     is_active: Mapped[bool] = mapped_column(default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
 
 class FindingSeverity(str, enum.Enum):
     LOW = "low"
@@ -42,7 +42,7 @@ class Case(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     name: Mapped[str] = mapped_column(String(200), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, nullable=False)
 
 
 class Evidence(Base):
@@ -54,7 +54,7 @@ class Evidence(Base):
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     md5: Mapped[str] = mapped_column(String(32), nullable=True)
     sha256: Mapped[str] = mapped_column(String(64), nullable=True)
-    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    ingested_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, nullable=False)
     
     # Relationships
     case = relationship("Case", backref="evidence_items")
@@ -68,7 +68,7 @@ class ChainOfCustody(Base):
     user: Mapped[str] = mapped_column(String(200), nullable=False)
     action: Mapped[str] = mapped_column(String(200), nullable=False)
     details: Mapped[str] = mapped_column(Text, nullable=True)
-    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    timestamp: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, nullable=False)
     
     # Hash chain for anti-tamper
     prev_hash: Mapped[str] = mapped_column(String(64), nullable=True)  # SHA256
@@ -99,15 +99,15 @@ class Job(Base):
 
     error_message: Mapped[str] = mapped_column(Text, nullable=True)
 
-    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    queued_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
     # Queue metadata
     rq_job_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
 
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, nullable=False)
 
     # Relationships
     case = relationship("Case", backref="jobs")
@@ -117,7 +117,7 @@ class AuditLog(Base):
     __tablename__ = "audit_logs"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    ts: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, nullable=False)
 
     actor: Mapped[str] = mapped_column(String(200), nullable=False)
     actor_role: Mapped[str | None] = mapped_column(String(50), nullable=True)
@@ -143,8 +143,8 @@ class Entity(Base):
     case_id: Mapped[str] = mapped_column(ForeignKey("cases.id"), nullable=False, index=True)
     type: Mapped[str] = mapped_column(String(50), nullable=False) # ip, domain, email, etc.
     value: Mapped[str] = mapped_column(String(1024), nullable=False, index=True)
-    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    first_seen: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
     source_module: Mapped[str] = mapped_column(String(100), nullable=True)
     evidence_id: Mapped[str] = mapped_column(ForeignKey("evidence.id"), nullable=True)
     
@@ -157,7 +157,7 @@ class IOC(Base):
     value: Mapped[str] = mapped_column(String(1024), nullable=False)
     confidence: Mapped[str] = mapped_column(String(50), default="high") # high, med, low
     tags: Mapped[str] = mapped_column(Text, nullable=True) # JSON list or comma sep
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
 
 class IOCMatch(Base):
     __tablename__ = "matches"
@@ -169,7 +169,7 @@ class IOCMatch(Base):
     evidence_id: Mapped[str] = mapped_column(ForeignKey("evidence.id"), nullable=True)
     module: Mapped[str] = mapped_column(String(100), nullable=True)
     context_json: Mapped[str] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
 
 class Finding(Base):
     __tablename__ = "findings"
@@ -182,8 +182,8 @@ class Finding(Base):
     description: Mapped[str] = mapped_column(Text, nullable=True)
     related_entities: Mapped[str] = mapped_column(Text, nullable=True) # JSON list IDs
     related_evidence: Mapped[str] = mapped_column(Text, nullable=True) # JSON list IDs
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, onupdate=utcnow)
 
 class Note(Base):
     __tablename__ = "notes"
@@ -193,7 +193,7 @@ class Note(Base):
     target_type: Mapped[str] = mapped_column(String(50), nullable=False) # finding, entity, case
     target_id: Mapped[str] = mapped_column(String(36), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
 
 class OSINTActionStatus(str, enum.Enum):
     DRAFT = "draft"
@@ -213,8 +213,8 @@ class OSINTAction(Base):
     status: Mapped[OSINTActionStatus] = mapped_column(Enum(OSINTActionStatus), default=OSINTActionStatus.DRAFT)
     tracking_url: Mapped[str] = mapped_column(Text, nullable=True)
     notes: Mapped[str] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, onupdate=utcnow)
 
     # Relationships
     case = relationship("Case", backref="osint_actions")

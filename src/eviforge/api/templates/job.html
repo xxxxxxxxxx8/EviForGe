@@ -53,7 +53,7 @@
 
     function fmt(ts) {
         if (!ts) return '-';
-        try { return new Date(ts).toISOString().replace('T', ' ').replace('Z', ''); } catch { return String(ts); }
+        try { return new Date(ts).toISOString().slice(0, 19).replace('T', ' ') + ' UTC'; } catch { return String(ts); }
     }
 
     function setStatus(status) {
