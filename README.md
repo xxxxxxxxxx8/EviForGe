@@ -6,6 +6,8 @@ Give it a packet capture, a log or a disk image. It keeps a verified copy, write
 
 ![Three pieces of evidence in a case, each with its hash](docs/evidence.png)
 
+**[Try it in your browser](https://xxxxxxxxxx8.github.io/EviForGe/)** with a small invented case: an invoice, a late click and a bakery that should have gone to bed. Files you add there stay on your computer.
+
 ## What it does
 
 - **Looks after the evidence.** Every file is hashed with MD5 and SHA-256, copied, then hashed again. If the two do not match, the copy is thrown away.
@@ -82,6 +84,17 @@ CASE=$(curl -s $API/cases -H "Authorization: Bearer $TOKEN" -H 'Content-Type: ap
 curl -s $API/cases/$CASE/evidence/upload -H "Authorization: Bearer $TOKEN" -F file=@capture.pcap
 ```
 
+## The browser version
+
+[`web`](web) runs this same Python code inside a browser tab with [Pyodide](https://pyodide.org/). A service worker hands every request of the page to it, so there is no server at all. Modules that need an extra tool skip themselves there, and so does `yara`.
+
+```bash
+web/build.sh
+python3 -m http.server --directory site
+```
+
+The invented case works in your own copy too. Run `python3 web/sample.py import`, then pick the files on the case page.
+
 ## Work on the code
 
 ```bash
@@ -96,6 +109,7 @@ pytest
 | `src/eviforge/modules` | One file per module |
 | `src/eviforge/ui` | Desktop app |
 | `rules/yara` | YARA rules. Add your own here |
+| `web` | The browser version |
 
 ## Good reading
 
