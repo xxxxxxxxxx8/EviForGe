@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -90,10 +91,11 @@ class CustodyEntry:
 
 
 GENESIS_HASH = "0" * 64
+_same_process = threading.Lock()
 
 
 def compute_entry_hash(payload: dict[str, Any]) -> str:
-    return sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
+    return sha256(_canonical_json(payload).encode("utf-8", "replace")).hexdigest()
 
 
 def iter_entries(log_path: Path) -> Iterable[CustodyEntry]:
@@ -115,40 +117,36 @@ def iter_entries(log_path: Path) -> Iterable[CustodyEntry]:
             )
 
 
-def last_entry_hash(log_path: Path) -> str | None:
-    if not log_path.exists():
-        return None
-    last = None
-    for last in iter_entries(log_path):
+def _hold(file) -> None:
+    """The server and the worker write to the same log. Without a lock two entries could claim the same place in the chain."""
+    try:
+        import fcntl
+
+        fcntl.flock(file, fcntl.LOCK_EX)
+    except (ImportError, OSError):
         pass
-    return None if last is None else last.entry_hash
+
+
+def _last_hash(file) -> str:
+    file.seek(0, 2)
+    end, tail = file.tell(), b""
+    while end and tail.strip().count(b"\n") < 1:
+        step = min(65536, end)
+        end -= step
+        file.seek(end)
+        tail = file.read(step) + tail
+    lines = tail.strip().splitlines()
+    return json.loads(lines[-1])["entry_hash"] if lines else GENESIS_HASH
 
 
 def append_entry(log_path: Path, *, actor: str, action: str, details: dict[str, Any]) -> CustodyEntry:
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    prev_hash = last_entry_hash(log_path) or GENESIS_HASH
-
-    payload = {
-        "ts": _utc_now_iso(),
-        "actor": actor,
-        "action": action,
-        "details": details,
-        "prev_hash": prev_hash,
-    }
-    entry_hash = compute_entry_hash(payload)
-    record = {**payload, "entry_hash": entry_hash}
-
-    with log_path.open("a", encoding="utf-8") as f:
-        f.write(_canonical_json(record) + "\n")
-
-    return CustodyEntry(
-        ts=payload["ts"],
-        actor=actor,
-        action=action,
-        details=details,
-        prev_hash=prev_hash,
-        entry_hash=entry_hash,
-    )
+    with _same_process, log_path.open("a+b") as file:
+        _hold(file)
+        payload = {"ts": _utc_now_iso(), "actor": actor, "action": action, "details": details, "prev_hash": _last_hash(file)}
+        entry = {**payload, "entry_hash": compute_entry_hash(payload)}
+        file.write((_canonical_json(entry) + "\n").encode("utf-8", "replace"))
+    return CustodyEntry(**entry)
 
 
 def verify_chain(log_path: Path) -> tuple[bool, str]:

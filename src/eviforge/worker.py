@@ -1,294 +1,196 @@
+"""Runs the modules. One job is one module looking at one piece of evidence."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 import signal
-import traceback
-from contextlib import redirect_stderr, redirect_stdout
-from datetime import timezone
-from io import StringIO
-from pathlib import Path
-from typing import Any, Type
+import sys
 import threading
+import traceback
+from collections.abc import Iterator
+from contextlib import contextmanager
+from importlib import import_module
+from pathlib import Path
+from typing import Any
 
-from redis import Redis
-from rq import Queue, Worker
+from sqlalchemy import update
 
-from eviforge.config import load_settings
+from eviforge.config import Settings, load_settings
 from eviforge.core.db import create_session_factory, utcnow
 from eviforge.core.models import Job, JobStatus
 from eviforge.core.sanitize import sanitize_text
 from eviforge.modules.base import ForensicModule
+from eviforge.modules.kinds import Kind
+
+logger = logging.getLogger(__name__)
+
+# In the order in which an analyst would look.
+CLASSES = (
+    "inventory.InventoryModule", "triage.TriageModule", "email.EmailModule", "browser.BrowserModule", "logs.LogsModule", "pcap.PcapModule",
+    "evtx.EvtxModule", "registry.RegistryModule", "disk.DiskModule", "program.ProgramModule", "macros.MacrosModule", "parse_text.ParseTextModule",
+    "exif.ExifModule", "strings.StringsModule", "bulk.BulkModule", "yara.YaraModule", "carve.CarveModule", "verification.VerifyModule",
+    "timeline.TimelineModule", "reports.ReportModule",
+)
+ON_REQUEST = {"verify"}
+PREVIEW = ("status", "summary", "reason", "error", "count", "file_count", "integrity_ok", "output_file")
+
+MODULE_REGISTRY: dict[str, type[ForensicModule]] = {}
 
 
-MODULE_REGISTRY: dict[str, Type[ForensicModule]] = {}
-
-
-def register_module(module_cls: Type[ForensicModule]) -> None:
-    MODULE_REGISTRY[module_cls().name] = module_cls
+def register_module(module: type[ForensicModule]) -> None:
+    MODULE_REGISTRY[module().name] = module
 
 
 def ensure_modules_registered() -> None:
-    if MODULE_REGISTRY:
-        return
-
-    from eviforge.modules.inventory import InventoryModule
-    from eviforge.modules.strings import StringsModule
-    from eviforge.modules.timeline import TimelineModule
-    from eviforge.modules.parse_text import ParseTextModule
-    from eviforge.modules.exif import ExifModule
-    from eviforge.modules.triage import TriageModule
-    from eviforge.modules.yara import YaraModule
-    from eviforge.modules.pcap import PcapModule
-    from eviforge.modules.evtx import EvtxModule
-    from eviforge.modules.registry import RegistryModule
-    from eviforge.modules.browser import BrowserModule
-    from eviforge.modules.email import EmailModule
-    from eviforge.modules.bulk import BulkExtractorModule
-    from eviforge.modules.carve import CarveModule
-    from eviforge.modules.verification import VerifyModule
-    from eviforge.modules.reports import ReportModule
-
-    register_module(InventoryModule)
-    register_module(StringsModule)
-    register_module(TimelineModule)
-    register_module(ParseTextModule)
-    register_module(ExifModule)
-    register_module(TriageModule)
-    register_module(YaraModule)
-    register_module(PcapModule)
-    register_module(EvtxModule)
-    register_module(RegistryModule)
-    register_module(BrowserModule)
-    register_module(EmailModule)
-    register_module(BulkExtractorModule)
-    register_module(CarveModule)
-    register_module(VerifyModule)
-    register_module(ReportModule)
+    if not MODULE_REGISTRY:
+        for place in CLASSES:
+            file, name = place.split(".")
+            register_module(getattr(import_module(f"eviforge.modules.{file}"), name))
 
 
-class _Timeout(Exception):
+def plan(kind: Kind) -> list[str]:
+    """The modules that have something to say about such a file."""
+    ensure_modules_registered()
+    modules = [module() for module in MODULE_REGISTRY.values()]
+    return [module.name for module in modules if module.requires_evidence and module.name not in ON_REQUEST and module.fits(kind)]
+
+
+class TooSlow(Exception):
     pass
 
 
-def _with_alarm(timeout_seconds: int):
-    def handler(_signum, _frame):
-        raise _Timeout(f"Job timed out after {timeout_seconds}s")
+@contextmanager
+def _time_limit(seconds: int) -> Iterator[None]:
+    if not hasattr(signal, "SIGALRM") or threading.current_thread() is not threading.main_thread():
+        yield
+        return
 
-    old = signal.signal(signal.SIGALRM, handler)
-    signal.alarm(timeout_seconds)
+    def stop(_number, _frame):
+        raise TooSlow(f"Stopped after {seconds // 60} minutes. EVIFORGE_JOB_TIMEOUT_SECONDS sets the limit.")
+
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.alarm(seconds)
     try:
         yield
     finally:
         signal.alarm(0)
-        signal.signal(signal.SIGALRM, old)
+        signal.signal(signal.SIGALRM, before)
 
 
-def _extract_output_files(result: dict[str, Any], *, artifacts_root: Path) -> list[str]:
-    out: list[str] = []
-    output_file = result.get("output_file")
-    if isinstance(output_file, str):
+def _limit_memory() -> None:
+    """A hostile file should not take the whole computer down with it. Only for processes that do nothing but run modules."""
+    try:
+        import resource
+
+        most = int(os.getenv("EVIFORGE_JOB_MAX_MB", "2048")) << 20
+        resource.setrlimit(resource.RLIMIT_DATA, (most, most))
+    except (ImportError, OSError, ValueError):
+        pass
+
+
+def _output_files(result: dict[str, Any], root: Path) -> list[str]:
+    found = []
+    for file in [result.get("output_file"), *(result.get("output_files") or [])]:
         try:
-            p = Path(output_file).resolve()
-            rel = p.relative_to(artifacts_root.resolve())
-            out.append(rel.as_posix())
-        except Exception:
-            pass
-    output_files = result.get("output_files")
-    if isinstance(output_files, list):
-        for item in output_files:
-            if isinstance(item, str):
-                try:
-                    p = Path(item).resolve()
-                    rel = p.relative_to(artifacts_root.resolve())
-                    out.append(rel.as_posix())
-                except Exception:
-                    continue
-    # de-dupe while preserving order
-    seen = set()
-    uniq: list[str] = []
-    for p in out:
-        if p in seen:
+            found.append(Path(file).resolve().relative_to(root.resolve()).as_posix())
+        except (TypeError, ValueError):
             continue
-        seen.add(p)
-        uniq.append(p)
-    return uniq
+    return list(dict.fromkeys(found))
 
 
-def _result_preview(result: dict[str, Any]) -> dict[str, Any]:
-    # Keep small, stable fields; avoid dumping huge arrays.
-    preview: dict[str, Any] = {}
-    for key in ("status", "error", "file_count", "count", "event_count", "parsed_objects", "tags_found", "entropy", "mime_magic", "mime_guessed", "is_suspicious", "limit_reached"):
-        if key in result:
-            preview[key] = result.get(key)
-    if "output_file" in result:
-        preview["output_file"] = result.get("output_file")
-    return preview
+def _claim(session, job_id: str) -> bool:
+    """Two workers may see the same waiting job. Only one of them gets it."""
+    changed = session.execute(update(Job).where(Job.id == job_id, Job.status == JobStatus.PENDING).values(status=JobStatus.RUNNING, started_at=utcnow()))
+    session.commit()
+    return changed.rowcount == 1
 
 
 def execute_module_task(job_id: str) -> dict[str, Any]:
-    """RQ Task: execute a queued Job by id."""
+    """Run one job and write down how it went. A module that fails makes the job fail, never the worker."""
     ensure_modules_registered()
     settings = load_settings()
-    SessionLocal = create_session_factory(settings.database_url)
+    open_session = create_session_factory(settings.database_url)
+    with open_session() as session:
+        if not session.get(Job, job_id):
+            raise ValueError(f"There is no job {job_id}")
+        if not _claim(session, job_id):
+            return {"job_id": job_id, "status": "taken"}
+        job = session.get(Job, job_id, populate_existing=True)
+        case_id, name, options = job.case_id, job.tool_name, json.loads(job.params_json or "{}")
+        evidence_id = job.evidence_id or options.get("evidence_id")
+    actor = str(options.pop("actor", None) or "worker")
+    for key in ("case_id", "evidence_id"):
+        options.pop(key, None)
 
-    timeout_seconds = int(os.getenv("EVIFORGE_JOB_TIMEOUT_SECONDS", "900"))
+    result, problem, details = {}, None, None
+    try:
+        if name not in MODULE_REGISTRY:
+            raise ValueError(f"There is no module called {name}")
+        with _time_limit(int(os.getenv("EVIFORGE_JOB_TIMEOUT_SECONDS", "900"))):
+            result = MODULE_REGISTRY[name]().run(case_id, evidence_id, **options)
+        if result.get("status") in {"failed", "error"}:
+            problem = str(result.get("error") or "The module gave up without a reason")
+    except MemoryError:
+        problem = "This file needs more memory than the limit allows. EVIFORGE_JOB_MAX_MB raises it."
+    except Exception as error:
+        problem, details = str(error) or type(error).__name__, traceback.format_exc()
+    return _finish(settings, open_session, job_id, case_id, evidence_id, name, actor, result, problem, details)
 
-    with SessionLocal() as session:
+
+def _finish(settings: Settings, open_session, job_id, case_id, evidence_id, name, actor, result, problem, details) -> dict[str, Any]:
+    from eviforge.core.custody import append_entry
+    from eviforge.core.indexer import remember
+
+    files = _output_files(result, settings.vault_dir / case_id / "artifacts")
+    with open_session() as session:
+        if not problem and result.get("status") != "skipped":
+            try:
+                remember(session, case_id, evidence_id, name, result.get("output_file"))
+                session.commit()
+            except Exception:
+                session.rollback()
+                problem, details = "The result was written, but it could not be added to the case", traceback.format_exc()
         job = session.get(Job, job_id)
-        if not job:
-            raise ValueError(f"Job with ID {job_id} not found")
-
-        job.status = JobStatus.RUNNING
-        job.started_at = utcnow()
-        session.add(job)
+        job.status = JobStatus.FAILED if problem else JobStatus.COMPLETED
+        job.completed_at = utcnow()
+        job.error_message, job.stderr_text = sanitize_text(problem), sanitize_text(details)
+        job.output_files_json = json.dumps(files)
+        preview = {key: result[key] for key in PREVIEW if key in result} | {"findings": len(result.get("findings") or [])}
+        job.result_preview_json = json.dumps(preview, sort_keys=True, default=str)
+        job.result_json = json.dumps({key: value for key, value in result.items() if key != "output_files"}, sort_keys=True, default=str)
         session.commit()
+    what = {"job_id": job_id, "module": name, "evidence_id": evidence_id}
+    append_entry(settings.vault_dir / case_id / "chain_of_custody.log", actor=actor, action="job.failed" if problem else "job.complete",
+                 details={**what, "error": problem} if problem else {**what, "status": "SKIPPED" if result.get("status") == "skipped" else "COMPLETED", "output_files": files})
+    return {"job_id": job_id, "status": JobStatus.FAILED if problem else JobStatus.COMPLETED, "output_files": files, "preview": preview}
 
-        params = {}
-        if job.params_json:
-            try:
-                params = json.loads(job.params_json)
-            except Exception:
-                params = {}
 
-        tool_name = job.tool_name
-        if tool_name not in MODULE_REGISTRY:
-            job.status = JobStatus.FAILED
-            job.error_message = f"Unknown module: {tool_name}"
-            job.completed_at = utcnow()
-            session.add(job)
-            session.commit()
-            raise ValueError(job.error_message)
-
-        mod = MODULE_REGISTRY[tool_name]()
-        evidence_id = job.evidence_id or params.get("evidence_id")
-        if mod.requires_evidence and not evidence_id:
-            job.status = JobStatus.FAILED
-            job.error_message = "Missing evidence_id"
-            job.completed_at = utcnow()
-            session.add(job)
-            session.commit()
-            raise ValueError(job.error_message)
-
-        module_kwargs = dict(params or {})
-        module_kwargs.pop("case_id", None)
-        module_kwargs.pop("evidence_id", None)
-        stdout_buf = StringIO()
-        stderr_buf = StringIO()
-
-        try:
-            # Best-effort resource limits (Linux). They hold for the whole process,
-            # so a job that runs in a thread of the server goes without.
-            if threading.current_thread() is threading.main_thread():
-                try:
-                    import resource
-
-                    cpu_limit = int(os.getenv("EVIFORGE_JOB_CPU_SECONDS", str(timeout_seconds + 5)))
-                    mem_mb = int(os.getenv("EVIFORGE_JOB_MAX_MB", "1024"))
-                    resource.setrlimit(resource.RLIMIT_CPU, (cpu_limit, cpu_limit))
-                    resource.setrlimit(resource.RLIMIT_AS, (mem_mb * 1024 * 1024, mem_mb * 1024 * 1024))
-                except Exception:
-                    pass
-
-            from contextlib import contextmanager
-
-            @contextmanager
-            def alarm_ctx():
-                if not hasattr(signal, "SIGALRM") or threading.current_thread() is not threading.main_thread():
-                    # Inline fallback execution may run in a background thread where
-                    # SIGALRM is unavailable/unsupported.
-                    yield
-                    return
-
-                def handler(_signum, _frame):
-                    raise _Timeout(f"Job timed out after {timeout_seconds}s")
-
-                old = signal.signal(signal.SIGALRM, handler)
-                signal.alarm(timeout_seconds)
-                try:
-                    yield
-                finally:
-                    signal.alarm(0)
-                    signal.signal(signal.SIGALRM, old)
-
-            with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf), alarm_ctx():
-                result = mod.run(job.case_id, evidence_id, **module_kwargs)
-                if not isinstance(result, dict):
-                    raise ValueError("Module returned non-dict result")
-
-            artifacts_root = (settings.vault_dir / job.case_id / "artifacts")
-            output_files = _extract_output_files(result, artifacts_root=artifacts_root)
-            preview = _result_preview(result)
-
-            job.stdout_text = sanitize_text(stdout_buf.getvalue())
-            job.stderr_text = sanitize_text(stderr_buf.getvalue())
-            job.output_files_json = json.dumps(output_files, sort_keys=False)
-            job.result_preview_json = json.dumps(preview, sort_keys=True)
-            job.result_json = json.dumps(result, sort_keys=True)
-            job.status = JobStatus.COMPLETED
-            job.completed_at = utcnow()
-            session.add(job)
-            session.commit()
-            # Chain-of-custody (file log): best effort
-            try:
-                from eviforge.core.custody import append_entry
-
-                actor = str((params or {}).get("actor") or "worker")
-                append_entry(
-                    settings.vault_dir / job.case_id / "chain_of_custody.log",
-                    actor=actor,
-                    action="job.complete",
-                    details={
-                        "job_id": job.id,
-                        "module": tool_name,
-                        "evidence_id": evidence_id,
-                        "status": "COMPLETED",
-                        "output_files": output_files,
-                    },
-                )
-            except Exception:
-                pass
-            return {"job_id": job.id, "status": job.status, "output_files": output_files, "preview": preview}
-
-        except Exception as e:
-            err = sanitize_text(f"{e}\n{traceback.format_exc()}")
-            job.stdout_text = sanitize_text(stdout_buf.getvalue())
-            job.stderr_text = sanitize_text(stderr_buf.getvalue())
-            job.error_message = err
-            job.status = JobStatus.FAILED
-            job.completed_at = utcnow()
-            session.add(job)
-            session.commit()
-            try:
-                from eviforge.core.custody import append_entry
-
-                actor = str((params or {}).get("actor") or "worker")
-                append_entry(
-                    settings.vault_dir / job.case_id / "chain_of_custody.log",
-                    actor=actor,
-                    action="job.failed",
-                    details={
-                        "job_id": job.id,
-                        "module": tool_name,
-                        "evidence_id": evidence_id,
-                        "status": "FAILED",
-                        "error": str(e),
-                    },
-                )
-            except Exception:
-                pass
-            raise
+def run_waiting() -> int:
+    """Work through the jobs that Redis does not know about, oldest first, until none is left."""
+    open_session = create_session_factory(load_settings().database_url)
+    done = 0
+    while True:
+        with open_session() as session:
+            row = session.query(Job.id).filter(Job.status == JobStatus.PENDING, Job.rq_job_id.like("inline:%")).order_by(Job.created_at, Job.id).first()
+        if not row:
+            return done
+        execute_module_task(row.id)
+        done += 1
 
 
 def main() -> None:
-    settings = load_settings()
-    redis_url = os.getenv("EVIFORGE_REDIS_URL", settings.redis_url)
-
+    _limit_memory()
     ensure_modules_registered()
-    conn = Redis.from_url(redis_url)
-    q = Queue("default", connection=conn)
-    worker = Worker([q], connection=conn)
-    worker.work(with_scheduler=False)
+    if "--waiting" in sys.argv[1:]:
+        run_waiting()
+        return
+
+    from redis import Redis
+    from rq import Queue, Worker
+
+    connection = Redis.from_url(load_settings().redis_url)
+    Worker([Queue("default", connection=connection)], connection=connection).work(with_scheduler=False)
 
 
 if __name__ == "__main__":

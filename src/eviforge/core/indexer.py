@@ -1,141 +1,141 @@
-import re
-import math
-import ipaddress
-from urllib.parse import urlparse
-from typing import List, Dict, Any, Tuple
+"""Turns what a module saw into something a case can show: findings, events, and values that can be compared."""
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from datetime import datetime
 
-from eviforge.core.models import Entity, IOC, IOCMatch, Finding, Evidence
-from eviforge.config import load_settings
+from eviforge.core.models import IOC, Entity, Event, Evidence, Finding, FindingSeverity, IOCMatch
+from eviforge.modules.values import host_of, is_ordinary, is_outside, values_in
 
-# Regex patterns (Defensive only)
-IPV4_PATTERN = r'\b(?:\d{1,3}\.){3}\d{1,3}\b'
-EMAIL_PATTERN = r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}'
-DOMAIN_PATTERN = r'\b((?=[a-z0-9-]{1,63}\.)(xn--)?[a-z0-9]+(-[a-z0-9]+)*\.)+[a-z]{2,63}\b'
-MD5_PATTERN = r'\b[a-fA-F0-9]{32}\b'
-SHA1_PATTERN = r'\b[a-fA-F0-9]{40}\b'
-SHA256_PATTERN = r'\b[a-fA-F0-9]{64}\b'
+TYPES = {"ip", "domain", "url", "email", "md5", "sha1", "sha256"}
+MOST_TEXT = 40 << 20
+MOST_VALUES = 20_000
+# Raw text full of half words. The module "bulk" reads the same bytes and only keeps real addresses.
+TOO_ROUGH = {"strings", "carve", "yara", "report", "timeline"}
+PLACES_OF_NOTHING = {"0.0.0.0", "255.255.255.255", "127.0.0.1"}
 
-class Indexer:
-    def __init__(self, session: Session):
-        self.session = session
-        self.settings = load_settings()
-        
-    def process_text_content(self, text: str, evidence_id: str, case_id: str, source: str = "tika"):
-        """
-        Extract basic entities from raw text and save to Entities table
-        """
-        if not text:
-            return
-            
-        entities: List[Entity] = []
-        
-        # IPS
-        for match in re.finditer(IPV4_PATTERN, text):
-            ip_str = match.group()
-            try:
-                ip = ipaddress.ip_address(ip_str)
-                if not ip.is_global:
-                    continue # Skip private IPs for noise reduction? Or keep? Let's keep public only for now
-                entities.append(Entity(
-                    case_id=case_id,
-                    evidence_id=evidence_id,
-                    type="ip",
-                    value=str(ip),
-                    source_module=source
-                ))
-            except:
-                continue
 
-        # Emails
-        for match in re.finditer(EMAIL_PATTERN, text):
-            entities.append(Entity(
-                case_id=case_id,
-                evidence_id=evidence_id,
-                type="email",
-                value=match.group().lower(),
-                source_module=source
-            ))
+def remember(session: Session, case_id: str, evidence_id: str | None, module: str, output_file: str | None) -> None:
+    """Replace what this module said about this evidence earlier. The caller commits."""
+    result = _read(output_file)
+    _findings(session, case_id, evidence_id, module, result.get("findings") or [])
+    session.query(Event).filter_by(case_id=case_id, evidence_id=evidence_id, module=module).delete()
+    for item in result.get("events") or []:
+        if item.get("time") and item.get("what"):
+            session.add(Event(case_id=case_id, evidence_id=evidence_id, module=module, time=item["time"][:40], kind=str(item.get("kind", "file"))[:20], what=item["what"][:2000],
+                              detail=_line(item.get("detail")), zone_known=item.get("zone_known", True)))
+    if evidence_id and module not in TOO_ROUGH:
+        remember_values(session, case_id, evidence_id, module, _values(module, result))
+        watch(session, case_id)
 
-        # Domains
-        for match in re.finditer(DOMAIN_PATTERN, text):
-            d = match.group().lower()
-            if d in ["com", "net", "org"]: continue
-            entities.append(Entity(
-                case_id=case_id,
-                evidence_id=evidence_id,
-                type="domain",
-                value=d,
-                source_module=source
-            ))
-            
-        # Deduplicate locally before insert
-        unique_entities = {} # key=(type, value)
-        for e in entities:
-             unique_entities[(e.type, e.value)] = e
-        
-        for e in unique_entities.values():
-            # Check DB existance? Ideally we want 'last_seen' update if exists
-            # For speed MVP, just insert blind and let DB unique constraint handle it? 
-            # We don't have unique constraint yet on (case_id, type, value).
-            # Let's query first (slow but safe) or upsert.
-            
-            existing = self.session.query(Entity).filter_by(
-                case_id=case_id, type=e.type, value=e.value
-            ).first()
-            
-            if existing:
-                existing.last_seen = datetime.utcnow()
-                # Link evidence if not already? Many-to-Many would be better but we have 1:N in model currently (evidence_id column).
-                # Model actually has evidence_id. So if same entity found in diff evidence, we create new row or update?
-                # Definition: Entity row = "Instance of entity in this evidence" vs "Global Entity".
-                # Current usage: Log each occurrence? Or distinct entities per case?
-                # Let's do distinct entities per case, and evidence_id points to *first_seen* or *most_recent*.
-                pass 
-            else:
-                self.session.add(e)
-                
-        self.session.commit()
-        
-    def match_iocs(self, case_id: str):
-        """
-        Scan all entities in case against IOC table
-        """
-        iocs = self.session.query(IOC).filter_by(case_id=case_id).all()
-        # In memory loop (MVP)
-        
-        matches_found = 0
-        
-        for ioc in iocs:
-            # Find entities matching
-            ents = self.session.query(Entity).filter_by(case_id=case_id, type=ioc.type, value=ioc.value).all()
-            for ent in ents:
-                # Create Match
-                # Check if match exists
-                exists = self.session.query(IOCMatch).filter_by(ioc_id=ioc.id, entity_id=ent.id).first()
-                if not exists:
-                    m = IOCMatch(
-                        case_id=case_id,
-                        ioc_id=ioc.id,
-                        entity_id=ent.id,
-                        evidence_id=ent.evidence_id,
-                        module="indexer"
-                    )
-                    self.session.add(m)
-                    matches_found += 1
-                    
-                    # Create Finding
-                    f = Finding(
-                        case_id=case_id,
-                        title=f"IOC Match: {ioc.value} ({ioc.type})",
-                        description=f"Matched high confidence IOC in evidence.",
-                        severity="high",
-                        status="open",
-                        related_entities=ent.id,
-                        related_evidence=ent.evidence_id
-                    )
-                    self.session.add(f)
-                    
-        self.session.commit()
-        return matches_found
+
+def _read(output_file: str | None) -> dict[str, Any]:
+    if not output_file or not output_file.endswith(".json"):
+        return {}
+    try:
+        found = json.loads(Path(output_file).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _line(value: Any) -> str | None:
+    return None if value in (None, "", [], {}) else (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))[:2000]
+
+
+def _findings(session: Session, case_id: str, evidence_id: str | None, module: str, items: list[dict[str, Any]]) -> None:
+    """New findings come in, old ones that are still true keep their status and the note of the analyst."""
+    known = {row.title: row for row in session.query(Finding).filter_by(case_id=case_id, evidence_id=evidence_id, module=module)}
+    for item in items:
+        title = str(item["title"])[:500]
+        row = known.pop(title, None)
+        if not row:
+            row = Finding(case_id=case_id, evidence_id=evidence_id, module=module, title=title)
+            session.add(row)
+        row.severity = FindingSeverity(item.get("severity", "medium"))
+        row.description, row.time, row.place = item.get("why"), item.get("time"), _line(item.get("where"))
+    for row in known.values():
+        session.delete(row)
+
+
+def _texts(node: Any) -> Iterator[str]:
+    todo, size = [node], 0
+    while todo and size < MOST_TEXT:
+        item = todo.pop()
+        if isinstance(item, str):
+            size += len(item)
+            yield item
+        elif isinstance(item, dict):
+            todo += item.values()
+        elif isinstance(item, list):
+            todo += item
+
+
+def _values(module: str, result: dict[str, Any]) -> set[tuple[str, str]]:
+    if module == "bulk":
+        return {(kind, item["value"]) for kind, items in (result.get("values") or {}).items() if kind in TYPES for item in items[:5000]}
+    found: set[tuple[str, str]] = set()
+    about = {key: value for key, value in result.items() if key not in ("evidence_id", "module", "findings", "events", "saved_as")}
+    for text in _texts(about):
+        found.update(values_in(text))
+        if len(found) > MOST_VALUES:
+            break
+    return found
+
+
+def remember_values(session: Session, case_id: str, evidence_id: str, module: str, values: set[tuple[str, str]]) -> None:
+    old = select(Entity.id).where(Entity.case_id == case_id, Entity.evidence_id == evidence_id, Entity.source_module == module)
+    session.query(IOCMatch).filter(IOCMatch.entity_id.in_(old)).delete(synchronize_session=False)
+    session.query(Entity).filter_by(case_id=case_id, evidence_id=evidence_id, source_module=module).delete()
+    for kind, value in sorted(values):
+        if value not in PLACES_OF_NOTHING:
+            session.add(Entity(case_id=case_id, evidence_id=evidence_id, source_module=module, type=kind, value=value[:1024]))
+
+
+def watch(session: Session, case_id: str) -> int:
+    """Compare the watchlist of a case with every value in it. A hit becomes a finding."""
+    session.flush()
+    fresh = 0
+    for item in session.query(IOC).filter_by(case_id=case_id).all():
+        seen = {row for (row,) in session.query(IOCMatch.entity_id).filter_by(ioc_id=item.id)}
+        places: dict[str, Entity] = {}
+        for entity in session.query(Entity).filter(Entity.case_id == case_id, func.lower(Entity.value) == item.value.lower()).all():
+            places.setdefault(entity.evidence_id, entity)
+            if entity.id not in seen:
+                session.add(IOCMatch(case_id=case_id, ioc_id=item.id, entity_id=entity.id, evidence_id=entity.evidence_id, module=entity.source_module))
+                fresh += 1
+        for evidence_id, entity in places.items():
+            title = f"{item.value} is on the watchlist"[:500]
+            if not session.query(Finding).filter_by(case_id=case_id, evidence_id=evidence_id, module="watchlist", title=title).first():
+                name = Path(session.get(Evidence, evidence_id).path).name
+                session.add(Finding(case_id=case_id, evidence_id=evidence_id, module="watchlist", title=title, severity=FindingSeverity.HIGH,
+                                    description=f"It appears in {name}." + (f" Your note about it: {item.tags}" if item.tags else ""), place=entity.value))
+    return fresh
+
+
+def forget_watched(session: Session, item: IOC) -> None:
+    session.query(IOCMatch).filter_by(ioc_id=item.id).delete()
+    session.query(Finding).filter_by(case_id=item.case_id, module="watchlist", title=f"{item.value} is on the watchlist"[:500]).delete()
+    session.delete(item)
+
+
+def threads(session: Session, case_id: str, limit: int = 200) -> list[dict[str, Any]]:
+    """Values that turn up in more than one piece of evidence. They are what ties a case together."""
+    rows = session.execute(
+        select(Entity.type, Entity.value, func.count(func.distinct(Entity.evidence_id)).label("places"))
+        .where(Entity.case_id == case_id).group_by(Entity.type, Entity.value).having(func.count(func.distinct(Entity.evidence_id)) > 1)
+    ).all()
+    found = []
+    for kind, value, places in rows:
+        if is_ordinary({"url": host_of(value), "email": value.rsplit("@", 1)[-1]}.get(kind, value)):
+            continue
+        where = [row for (row,) in session.execute(select(Entity.evidence_id).where(Entity.case_id == case_id, Entity.type == kind, Entity.value == value).distinct())]
+        found.append({"type": kind, "value": value, "count": places, "evidence": where, "outside": is_outside(value) if kind == "ip" else True})
+    order = {"ip": 0, "domain": 1, "email": 2, "url": 3}
+    found.sort(key=lambda item: (not item["outside"], -item["count"], order.get(item["type"], 4), item["value"]))
+    return found[:limit]

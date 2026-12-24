@@ -42,6 +42,8 @@ class Case(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     name: Mapped[str] = mapped_column(String(200), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, nullable=False)
 
 
@@ -54,8 +56,12 @@ class Evidence(Base):
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     md5: Mapped[str] = mapped_column(String(32), nullable=True)
     sha256: Mapped[str] = mapped_column(String(64), nullable=True)
+    kind: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Where a recovered file came from: the artifact it was taken from.
+    origin: Mapped[str | None] = mapped_column(Text, nullable=True)
     ingested_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, nullable=False)
-    
+
     # Relationships
     case = relationship("Case", backref="evidence_items")
 
@@ -180,10 +186,35 @@ class Finding(Base):
     severity: Mapped[FindingSeverity] = mapped_column(Enum(FindingSeverity), default=FindingSeverity.MEDIUM)
     status: Mapped[FindingStatus] = mapped_column(Enum(FindingStatus), default=FindingStatus.OPEN)
     description: Mapped[str] = mapped_column(Text, nullable=True)
+    evidence_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    # Empty for a finding that an analyst wrote down by hand.
+    module: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    time: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    place: Mapped[str | None] = mapped_column(Text, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    author: Mapped[str | None] = mapped_column(String(200), nullable=True)
     related_entities: Mapped[str] = mapped_column(Text, nullable=True) # JSON list IDs
     related_evidence: Mapped[str] = mapped_column(Text, nullable=True) # JSON list IDs
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, onupdate=utcnow)
+
+class Event(Base):
+    """Something that happened at a known moment. All of them together are the timeline."""
+
+    __tablename__ = "events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id"), nullable=False, index=True)
+    evidence_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    module: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    time: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    what: Mapped[str] = mapped_column(Text, nullable=False)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Some file systems and cameras write local time without saying which.
+    zone_known: Mapped[bool | None] = mapped_column(nullable=True)
+    author: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
 
 class Note(Base):
     __tablename__ = "notes"

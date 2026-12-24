@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import json
-import uuid
+import sys
+from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
-from sqlalchemy import DateTime, String, Text, TypeDecorator
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import DateTime, String, Text, TypeDecorator, create_engine, event, inspect, text
+from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 
 def utcnow() -> datetime:
@@ -37,20 +37,42 @@ class Setting(Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, nullable=False)
 
 
-
-
+@lru_cache(maxsize=16)
 def create_session_factory(database_url: str):
-    connect_args = {}
-    if database_url.startswith("sqlite:"):
-        connect_args = {"check_same_thread": False}
-        if database_url.startswith("sqlite:///"):
-            db_path = database_url[len("sqlite:///") :]
-            if db_path and db_path != ":memory:":
-                Path(db_path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+    """One pool of connections for each database, with every table and column in place."""
+    import eviforge.core.models  # noqa: F401  (its classes add the tables)
 
-    engine = create_engine(database_url, future=True, connect_args=connect_args)
+    options = {}
+    if database_url.startswith("sqlite:"):
+        options["connect_args"] = {"check_same_thread": False, "timeout": 30}
+        path = database_url.removeprefix("sqlite:///")
+        if path != database_url and path and path != ":memory:":
+            Path(path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+
+    engine = create_engine(database_url, future=True, **options)
+    if engine.dialect.name == "sqlite" and sys.platform != "emscripten":
+        # Lets the pages read while a job writes.
+        event.listen(engine, "connect", lambda connection, _: connection.execute("PRAGMA journal_mode=WAL"))
     Base.metadata.create_all(engine)
+    add_missing_columns(engine)
     return sessionmaker(bind=engine, class_=Session, expire_on_commit=False)
+
+
+def add_missing_columns(engine) -> None:
+    """A database from an older version lacks some columns. They are added and stay empty."""
+    tables = inspect(engine)
+    for table in Base.metadata.sorted_tables:
+        present = {column["name"] for column in tables.get_columns(table.name)}
+        for column in table.columns:
+            if column.name not in present:
+                kind = column.type.compile(engine.dialect)
+                try:
+                    with engine.begin() as connection:
+                        connection.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {column.name} {kind}"))
+                except (OperationalError, ProgrammingError):
+                    # Another process was faster.
+                    if column.name not in {known["name"] for known in inspect(engine).get_columns(table.name)}:
+                        raise
 
 
 def get_setting(session: Session, key: str):
