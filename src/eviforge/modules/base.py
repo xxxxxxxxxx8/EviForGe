@@ -60,10 +60,15 @@ class FileModule(ForensicModule):
             raise ValueError("Pick a piece of evidence first")
         path, case = evidence_file(evidence_id)
         folder = case / "artifacts" / self.name
+        earlier = {file: file.stat().st_mtime_ns for file in (folder / evidence_id).rglob("*") if file.is_file()}
         try:
             seen = self.look(path, folder / evidence_id, **options)
         except Skip as reason:
             return {"status": "skipped", "reason": str(reason)}
+        # What an earlier run recovered and this one did not would lie around without an explanation.
+        for file, written in earlier.items():
+            if file.is_file() and file.stat().st_mtime_ns == written:
+                file.unlink()
         seen["findings"] = merged(seen.get("findings", []))
         result = folder / f"{evidence_id}.json"
         write_result(result, {"module": self.name, "evidence_id": evidence_id, "file": path.name, **seen})
