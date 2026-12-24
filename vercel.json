@@ -1,9 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "installCommand": "python -m pip install -r requirements-vercel.txt",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "",
   "redirects": [
     {
-      "source": "/",
+      "source": "/(.*)",
       "destination": "https://xxxxxxxxxx8.github.io/EviForGe/",
       "permanent": false
     }

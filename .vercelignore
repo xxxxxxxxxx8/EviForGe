@@ -1,21 +1,3 @@
-.git
-.github
-.venv
-.pytest_cache
-.mypy_cache
-.ruff_cache
-__pycache__
-*.pyc
-*.pyo
-*.pyd
-tests
-docker
-scripts
-demo.py
-verify_expansion.py
-docker-compose.yml
-docker-compose.dev.yml
-docker-compose.prod.yml
-Caddyfile
-/web
-/site
+# EviForge needs a disk, and Vercel has none. The address only leads to the demo, so nothing else goes there.
+/*
+!vercel.json
