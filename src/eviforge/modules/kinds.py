@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import re
 import struct
+import uuid
 import zipfile
 from dataclasses import dataclass
-from pathlib import Path
+from io import BytesIO
+from pathlib import Path, PurePath
+from typing import BinaryIO
 
 
 @dataclass(frozen=True)
@@ -20,6 +23,17 @@ EMPTY = Kind("Empty file", "empty")
 PROGRAM = Kind("Windows program", "program", (".exe", ".dll", ".sys", ".scr", ".cpl", ".ocx", ".efi", ".mui", ".com"))
 ZIP = Kind("ZIP archive", "archive", (".zip",))
 OLE = Kind("Old Office document", "office", (".doc", ".xls", ".ppt", ".dot", ".xlt", ".msg", ".msi", ".db"))
+# What the streams inside an old Office container give away. The first one that is there decides.
+OLD_OFFICE = [
+    ("EncryptedPackage", Kind("Locked Office document", "office", (".docx", ".docm", ".xlsx", ".xlsm", ".xlsb", ".pptx", ".pptm", ".dotx", ".xltx"))),
+    ("__properties_version1.0", Kind("Outlook message", "mail", (".msg", ".oft"))),
+    ("WordDocument", Kind("Old Word document", "office", (".doc", ".dot", ".wbk", ".wiz", ".rtf"))),
+    ("Workbook", Kind("Old Excel workbook", "office", (".xls", ".xlt", ".xla", ".xlb", ".xlm", ".xlw"))),
+    ("Book", Kind("Old Excel workbook", "office", (".xls", ".xlt", ".xla", ".xlb", ".xlm", ".xlw"))),
+    ("PowerPoint Document", Kind("Old PowerPoint slides", "office", (".ppt", ".pot", ".pps", ".ppa"))),
+]
+INSTALLERS = {uuid.UUID(f"000c10{number}-0000-0000-c000-000000000046").bytes_le for number in ("82", "84", "86")}
+INSTALLER = Kind("Windows installer", "program", (".msi", ".msp", ".mst", ".msm"))
 
 STARTS = [
     (b"\xd4\xc3\xb2\xa1", Kind("Packet capture", "capture", (".pcap", ".cap", ".dmp"))),
@@ -37,8 +51,8 @@ STARTS = [
     (b"II*\0", Kind("TIFF picture", "picture", (".tif", ".tiff", ".dng", ".nef", ".cr2", ".arw"))),
     (b"MM\0*", Kind("TIFF picture", "picture", (".tif", ".tiff", ".nef"))),
     (b"%PDF-", Kind("PDF document", "pdf", (".pdf",))),
-    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", OLE),
-    (b"{\\rtf", Kind("RTF document", "text", (".rtf", ".doc"))),
+    # Word opens these even when the f is missing, and attackers know it.
+    (b"{\\rt", Kind("RTF document", "text", (".rtf", ".doc", ".docx", ".wri"))),
     (b"Rar!\x1a\x07", Kind("RAR archive", "archive", (".rar",))),
     (b"7z\xbc\xaf\x27\x1c", Kind("7z archive", "archive", (".7z",))),
     (b"\x1f\x8b", Kind("Gzip archive", "archive", (".gz", ".tgz"))),
@@ -74,10 +88,9 @@ OFFICE = {
     "META-INF/MANIFEST.MF": Kind("Java archive", "archive", (".jar", ".war")),
 }
 OPEN_DOCUMENT = {
-    b"application/vnd.oasis.opendocument.text": Kind("OpenDocument text", "office", (".odt", ".ott")),
-    b"application/vnd.oasis.opendocument.spreadsheet": Kind("OpenDocument spreadsheet", "office", (".ods",)),
-    b"application/vnd.oasis.opendocument.presentation": Kind("OpenDocument slides", "office", (".odp",)),
-    b"application/epub+zip": Kind("E-book", "archive", (".epub",)),
+    b"text": Kind("OpenDocument text", "office", (".odt", ".ott", ".odm", ".oth")),
+    b"spreadsheet": Kind("OpenDocument spreadsheet", "office", (".ods", ".ots")),
+    b"presentation": Kind("OpenDocument slides", "office", (".odp", ".otp")),
 }
 # Marks of disks and file systems that do not begin with the first byte.
 DISKS = [(512, b"EFI PART"), (4096, b"EFI PART"), (0, b"LUKS\xba\xbe"), (0, b"XFSB"), (3, b"-FVE-FS-"), (32, b"NXSB"), (1024, b"H+\0\4"), (1024, b"HX\0\5"), (0x10040, b"_BHRfS_M"), (512, b"LABELONE"), (4086, b"SWAPSPACE2")]
@@ -96,14 +109,24 @@ SCRIPT_START = re.compile(r"\A(#!|@echo off|<\?php|<script|param\s*\(|powershell
 
 def recognise(path: Path) -> Kind:
     with path.open("rb") as file:
-        head = file.read(66_000)
+        return recognise_file(file, path.name)
+
+
+def recognise_bytes(data: bytes, name: str = "") -> Kind:
+    return recognise_file(BytesIO(data), name)
+
+
+def recognise_file(file: BinaryIO, name: str) -> Kind:
+    head = file.read(66_000)
     if not head:
         return EMPTY
     for start, kind in STARTS:
         if head.startswith(start):
             return kind
     if head.startswith(b"PK\x03\x04") or head.startswith(b"PK\x05\x06"):
-        return _inside_zip(path)
+        return _inside_zip(file)
+    if head.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+        return _inside_ole(file, head)
     if head.startswith(b"MZ"):
         at = struct.unpack_from("<I", head, 0x3C)[0] if len(head) > 0x40 else 0
         return PROGRAM if head[at:at + 4] == b"PE\0\0" else Kind("DOS program", "program", (".exe", ".com"))
@@ -121,27 +144,52 @@ def recognise(path: Path) -> Kind:
         return Kind("VirtualBox disk", "image", (".vdi",))
     if head[0x8001:0x8006] == b"CD001":
         return Kind("CD or DVD image", "image", (".iso",))
-    if _is_disk(head) or not any(head[:512]) and _was_a_disk(path, head):
+    if _is_disk(head) or not any(head[:512]) and _was_a_disk(file, head):
         return Kind("Disk image", "disk", (".img", ".dd", ".raw", ".bin", ".ima", ".001", ".vhd"))
-    if b"%PDF-" in head[:1024]:
-        return Kind("PDF document", "pdf", (".pdf",))
-    return _written(head, path.suffix.lower())
+    kind = _written(head, PurePath(name).suffix.lower())
+    # A PDF may start with rubbish, but a program that writes PDF files is not one.
+    return Kind("PDF document", "pdf", (".pdf",)) if kind.family != "script" and re.search(rb"(\A|[\r\n\0])%PDF-\d", head[:1024]) else kind
 
 
-def _inside_zip(path: Path) -> Kind:
+def _inside_zip(file: BinaryIO) -> Kind:
     try:
-        with zipfile.ZipFile(path) as pack:
+        with zipfile.ZipFile(file) as pack:
             names = pack.namelist()
             if "mimetype" in names and pack.getinfo("mimetype").file_size < 200:
-                found = OPEN_DOCUMENT.get(pack.read("mimetype").strip())
-                if found:
-                    return found
+                kind = pack.read("mimetype").strip()
+                if kind == b"application/epub+zip":
+                    return Kind("E-book", "archive", (".epub",))
+                if kind.startswith(b"application/vnd.oasis.opendocument."):
+                    return OPEN_DOCUMENT.get(re.split(rb"[.-]", kind)[3], Kind("OpenDocument file", "office", (".odg", ".otg", ".odf", ".odc", ".odb", ".odi")))
     except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, ValueError):
         return ZIP
     for start, kind in OFFICE.items():
         if any(name.startswith(start) for name in names):
             return kind
     return ZIP
+
+
+def _inside_ole(file: BinaryIO, head: bytes) -> Kind:
+    """An old Office container is a small file system. The names in its folder say what it is."""
+    if len(head) < 512 or not 9 <= head[30] <= 16:
+        return OLE
+    size, names, seen, place = 1 << head[30], set(), set(), struct.unpack_from("<I", head, 48)[0]
+
+    def sector(number: int) -> bytes:
+        file.seek((number + 1) * size)
+        return file.read(size)
+
+    while place < 0xFFFFFFF0 and place not in seen and len(seen) < 256:
+        data = sector(place)
+        if not seen and data[80:96] in INSTALLERS:
+            return INSTALLER
+        seen.add(place)
+        for at in range(0, len(data) - 127, 128):
+            names.add(data[at:at + max(0, min(struct.unpack_from("<H", data, at + 64)[0] - 2, 64))].decode("utf-16-le", "replace"))
+        table, at = divmod(place, size // 4)
+        block = sector(struct.unpack_from("<I", head, 76 + 4 * table)[0])[at * 4:at * 4 + 4] if table < 109 else b""
+        place = struct.unpack("<I", block)[0] if len(block) == 4 else 0xFFFFFFFF
+    return next((kind for name, kind in OLD_OFFICE if name in names), OLE)
 
 
 def _is_disk(head: bytes) -> bool:
@@ -172,17 +220,16 @@ def has_fat_numbers(boot: bytes) -> bool:
     return sector in (512, 1024, 2048, 4096) and per.bit_count() == 1 and reserved > 0 and copies in (1, 2) and boot[21] >= 0xF0 and any(boot[19:21] + boot[32:36])
 
 
-def _was_a_disk(path: Path, head: bytes) -> bool:
+def _was_a_disk(file: BinaryIO, head: bytes) -> bool:
     """When the start was wiped, a copy of the partition table or of the first sector is still there."""
     if head[6 * 512 + 82:][:5] == b"FAT32" or head[12 * 512 + 3:][:8] == b"EXFAT   ":
         return True
-    with path.open("rb") as file:
-        for sector in (512, 4096):
-            if path.stat().st_size > sector:
-                file.seek(-sector, 2)
-                end = file.read(12)
-                if end.startswith(b"EFI PART") or end[3:11] == b"NTFS    ":
-                    return True
+    size = file.seek(0, 2)
+    for sector in (512, 4096):
+        file.seek(max(0, size - sector))
+        end = file.read(12)
+        if end.startswith(b"EFI PART") or end[3:11] == b"NTFS    ":
+            return True
     return False
 
 
@@ -213,11 +260,12 @@ def _written(head: bytes, suffix: str) -> Kind:
     first = text.lstrip()[:3000]
     if re.match(r"From \S+.*\d{4}\r?\n", first):
         return MAILBOX
-    if len(set(match.lower() for match in HEADER.findall(first.split("\n\n")[0]))) >= 3:
+    headers = {match.lower() for match in HEADER.findall(re.split(r"\r?\n\r?\n", first)[0])}
+    if len(headers) >= 3 and (headers - {"from", "to", "subject"} or suffix in {".eml", ".emlx", ".mht"}):
         return MAIL
     if ACCESS.search(first) or len(SYSLOG.findall(first)) >= min(3, first.count("\n") or 1):
         return LOG
-    if SCRIPT_START.match(first) or suffix in {".ps1", ".bat", ".cmd", ".vbs", ".js", ".sh", ".hta"}:
+    if SCRIPT_START.match(first) or suffix in SCRIPT.suffixes or suffix == ".hta":
         return SCRIPT
     if re.match(r"(<!--.*?-->\s*)?<(!doctype html|html|head|body|\?xml)", first, re.I | re.S):
         return HTML
