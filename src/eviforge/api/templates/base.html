@@ -1,33 +1,38 @@
 <!doctype html>
-<html lang="en" data-root="/web"{% if user %} data-user="{{ user.username }}" data-role="{{ user.role }}"{% endif %}>
+<html lang="en" data-root="/web"{% if user %} data-user="{{ user.username }}" data-role="{{ user.role }}"{% endif %}{% block state %}{% endblock %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}EviForge{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
+  {% for font in ("barlow-regular", "barlow-medium", "barlow-semibold", "barlowcondensed-semibold") %}
+  <link rel="preload" href="/static/fonts/{{ font }}.woff2" as="font" type="font/woff2" crossorigin>
+  {% endfor %}
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/js/theme.js"></script>
   {% block script %}{% endblock %}
 </head>
 <body class="{% block look %}{% endblock %}">
   <a class="skip" href="#main">Skip to the content</a>
+  {% block skip %}{% endblock %}
   <header class="top">
     <a class="brand" href="/web"><img src="/static/icon.svg" alt="" width="28" height="28">EviForge</a>
-    {% if user %}
     <nav aria-label="Pages">
-      <a href="/web"{% if request.url.path in ("/web", "/web/") or "/cases/" in request.url.path %} aria-current="page"{% endif %}>Cases</a>
+      {% if user %}
+      <a href="/web"{% if request.url.path in ("/web", "/web/") or "/cases/" in request.url.path or "/jobs/" in request.url.path %} aria-current="page"{% endif %}>Cases</a>
       <a href="/web/osint"{% if request.url.path == "/web/osint" %} aria-current="page"{% endif %}>Privacy requests</a>
       {% if user.role == "admin" %}<a href="/web/admin"{% if request.url.path == "/web/admin" %} aria-current="page"{% endif %}>Settings</a>{% endif %}
+      {% endif %}
+      <a href="/web/help"{% if request.url.path == "/web/help" %} aria-current="page"{% endif %}>Help</a>
     </nav>
-    {% endif %}
     <div class="who">
       <button type="button" class="quiet" id="theme">Turn the light off</button>
-      {% if user %}<span>{{ user.username }}</span><button type="button" class="quiet" id="signOut">Sign out</button>{% endif %}
+      {% if user %}<span class="user" title="{{ user.username }}">{{ user.username }}</span>{% if user.role == "viewer" %}<span class="user">may only read</span>{% endif %}<button type="button" class="quiet" id="signOut">Sign out</button>{% endif %}
     </div>
   </header>
   <main id="main" tabindex="-1">
 {% block main %}{% endblock %}
   </main>
-  <div id="messages" role="status" aria-live="polite"></div>
+  <div id="messages"><div role="status"></div><div role="alert"></div></div>
 </body>
 </html>
