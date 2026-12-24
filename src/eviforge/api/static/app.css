@@ -1840,13 +1840,38 @@ body.dark::after {
         padding-right: 0.75rem;
     }
 
-    .site-actions {
-        align-items: stretch;
+    .site-header {
+        position: static;
     }
 
-    .site-actions .btn,
-    .site-actions .status-pill {
-        width: 100%;
-        justify-content: center;
+    .site-shell {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .site-header-inner {
+        gap: 0.6rem;
+    }
+
+    .site-actions .status-time {
+        display: none;
+    }
+
+    .container .flex {
+        flex-wrap: wrap;
+    }
+
+    .container .layout-grid,
+    .container [style*="grid-template-columns"] {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+
+    .container .card,
+    .container .tabs {
+        overflow-x: auto;
+    }
+
+    .container input,
+    .container select {
+        max-width: 100%;
     }
 }
