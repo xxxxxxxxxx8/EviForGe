@@ -1,0 +1,24 @@
+QMainWindow, QDialog, QWidget#page { background: $wall; }
+QLabel[look="title"] { font: 600 34px "Barlow Condensed"; }
+QLabel[look="quiet"] { color: $pencil; }
+QLabel[look="strong"] { font-weight: 600; }
+QLabel[look="note"] { border-left: 3px solid $marker; padding-left: 9px; }
+QLabel[look="critical"] { color: $critical; font-weight: 600; }
+QLabel[look="high"] { color: $high; font-weight: 600; }
+QLabel[look="medium"] { color: $medium; font-weight: 600; }
+QLabel[look="low"] { color: $low; font-weight: 600; }
+QFrame[look="row"] { border: 0; border-bottom: 1px solid $rule; }
+QPushButton { background: transparent; border: 1px solid $ink; border-radius: 3px; padding: 7px 14px; font-weight: 600; }
+QPushButton[look="main"] { background: $ink; color: $sheet; }
+QPushButton[look="quiet"] { border-color: transparent; padding: 4px 9px; font-weight: 500; }
+QPushButton:hover { background: $hover; color: $ink; }
+QPushButton:focus, QLineEdit:focus, QListWidget:focus, QPlainTextEdit:focus { border: 2px solid $link; }
+QPushButton:disabled { color: $pencil; border-color: $rule; }
+QLineEdit, QPlainTextEdit, QListWidget, QScrollArea#sheet { background: $sheet; border: 1px solid $rule; border-radius: 3px; padding: 6px; }
+QScrollArea#sheet > QWidget > QWidget { background: $sheet; }
+QListWidget::item { padding: 7px 4px; border-bottom: 1px solid $rule; }
+QListWidget::item:hover, QListWidget::item:selected { background: $hover; color: $ink; }
+QTabWidget::pane { border: 0; }
+QTabBar::tab { background: transparent; border-top: 4px solid transparent; padding: 8px 14px; font-weight: 600; }
+QTabBar::tab:selected { background: $sheet; border-top-color: $marker; }
+QTabBar::tab:focus { color: $link; }
