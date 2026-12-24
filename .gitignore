@@ -23,5 +23,5 @@ artifacts/
 *.sqlite
 *.db
 .eviforge/
-core
-core.*
+/core
+/core.*

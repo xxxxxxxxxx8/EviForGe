@@ -6,7 +6,7 @@ services:
     environment:
       EVIFORGE_ADMIN_USERNAME: ${EVIFORGE_ADMIN_USERNAME:-admin}
       EVIFORGE_ADMIN_PASSWORD: ${EVIFORGE_ADMIN_PASSWORD:-}
-      EVIFORGE_SECRET_KEY: ${EVIFORGE_SECRET_KEY:-eviforge-dev-insecure}
+      EVIFORGE_SECRET_KEY: ${EVIFORGE_SECRET_KEY:-}
       EVIFORGE_DATABASE_URL: postgresql+psycopg://eviforge:eviforge@db:5432/eviforge
       EVIFORGE_REDIS_URL: redis://redis:6379/0
       EVIFORGE_DATA_DIR: /data/misc
@@ -40,7 +40,7 @@ services:
     environment:
       EVIFORGE_ADMIN_USERNAME: ${EVIFORGE_ADMIN_USERNAME:-admin}
       EVIFORGE_ADMIN_PASSWORD: ${EVIFORGE_ADMIN_PASSWORD:-}
-      EVIFORGE_SECRET_KEY: ${EVIFORGE_SECRET_KEY:-eviforge-dev-insecure}
+      EVIFORGE_SECRET_KEY: ${EVIFORGE_SECRET_KEY:-}
       EVIFORGE_DATABASE_URL: postgresql+psycopg://eviforge:eviforge@db:5432/eviforge
       EVIFORGE_REDIS_URL: redis://redis:6379/0
       EVIFORGE_DATA_DIR: /data/misc

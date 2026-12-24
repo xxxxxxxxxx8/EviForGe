@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import os
+import secrets
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
 from typing import Optional
 from jose import JWTError, jwt
 from passlib.context import CryptContext
@@ -15,9 +18,11 @@ from eviforge.core.db import create_session_factory
 from eviforge.core.db import get_setting
 from eviforge.core.models import User
 
-SECRET_KEY = os.getenv("EVIFORGE_SECRET_KEY", "eviforge-dev-insecure")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60
+
+# These were printed in earlier versions of this repository, so everyone knows them.
+PUBLIC_KEYS = {"eviforge-dev-insecure", "change-me-to-a-long-random-secret"}
 
 pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token", auto_error=False)
@@ -28,6 +33,31 @@ class Token(BaseModel):
 
 class TokenData(BaseModel):
     username: Optional[str] = None
+
+@lru_cache
+def _own_key(key_file: Path) -> str:
+    key_file.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        handle = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(secrets.token_urlsafe(48))
+    key = key_file.read_text(encoding="utf-8").strip()
+    if len(key) < 32:
+        raise RuntimeError(f"{key_file} is damaged. Delete it, or set EVIFORGE_SECRET_KEY.")
+    return key
+
+
+def secret_key() -> str:
+    """The key that signs logins: EVIFORGE_SECRET_KEY, or one made for this installation on first use."""
+    settings = load_settings()
+    configured = os.getenv("EVIFORGE_SECRET_KEY", "").strip()
+    if configured and configured not in PUBLIC_KEYS:
+        return configured
+    return _own_key(settings.data_dir / "secret.key")
+
 
 def verify_password(plain_password, hashed_password):
     return pwd_context.verify(plain_password, hashed_password)
@@ -42,7 +72,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     else:
         expire = datetime.now(timezone.utc) + timedelta(minutes=15)
     to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+    encoded_jwt = jwt.encode(to_encode, secret_key(), algorithm=ALGORITHM)
     return encoded_jwt
 
 def get_current_user(request: Request, token: str | None = Depends(oauth2_scheme)):
@@ -58,7 +88,7 @@ def get_current_user(request: Request, token: str | None = Depends(oauth2_scheme
     if not token:
         raise credentials_exception
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(token, secret_key(), algorithms=[ALGORITHM])
         username: str = payload.get("sub")
         if username is None:
             raise credentials_exception

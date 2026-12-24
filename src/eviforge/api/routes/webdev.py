@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 import requests
 
-from eviforge.core.auth import ALGORITHM, SECRET_KEY, JWTError, jwt
+from eviforge.core.auth import ALGORITHM, JWTError, jwt, secret_key
 from eviforge.config import ACK_TEXT, load_settings
 from eviforge.core.db import create_session_factory, get_setting
 from eviforge.core.models import AuditLog, User
@@ -32,7 +32,7 @@ def _web_user_from_cookie(request: Request) -> User | None:
         return None
     token = raw[7:] if raw.startswith("Bearer ") else raw
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(token, secret_key(), algorithms=[ALGORITHM])
         username = payload.get("sub")
         if not username:
             return None
