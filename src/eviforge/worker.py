@@ -177,16 +177,18 @@ def execute_module_task(job_id: str) -> dict[str, Any]:
         stderr_buf = StringIO()
 
         try:
-            # Best-effort resource limits (Linux)
-            try:
-                import resource
+            # Best-effort resource limits (Linux). They hold for the whole process,
+            # so a job that runs in a thread of the server goes without.
+            if threading.current_thread() is threading.main_thread():
+                try:
+                    import resource
 
-                cpu_limit = int(os.getenv("EVIFORGE_JOB_CPU_SECONDS", str(timeout_seconds + 5)))
-                mem_mb = int(os.getenv("EVIFORGE_JOB_MAX_MB", "1024"))
-                resource.setrlimit(resource.RLIMIT_CPU, (cpu_limit, cpu_limit))
-                resource.setrlimit(resource.RLIMIT_AS, (mem_mb * 1024 * 1024, mem_mb * 1024 * 1024))
-            except Exception:
-                pass
+                    cpu_limit = int(os.getenv("EVIFORGE_JOB_CPU_SECONDS", str(timeout_seconds + 5)))
+                    mem_mb = int(os.getenv("EVIFORGE_JOB_MAX_MB", "1024"))
+                    resource.setrlimit(resource.RLIMIT_CPU, (cpu_limit, cpu_limit))
+                    resource.setrlimit(resource.RLIMIT_AS, (mem_mb * 1024 * 1024, mem_mb * 1024 * 1024))
+                except Exception:
+                    pass
 
             from contextlib import contextmanager
 
