@@ -3,39 +3,35 @@
 {% block script %}<script type="module" src="/static/js/settings.js"></script>{% endblock %}
 {% block main %}
   <div class="page">
-    <h1>Settings</h1>
+    <div class="head"><h1>Settings</h1></div>
     <div class="columns">
       <div>
         <section class="sheet padded">
           <h2>People</h2>
-          <table id="people" aria-busy="true"><thead><tr><th>Name</th><th>May</th><th>Account</th><th></th></tr></thead><tbody></tbody></table>
-          <form id="addPerson" class="inline">
-            <label>Name <input name="username" required minlength="3" maxlength="50" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-            <label>Password <input name="password" type="password" required minlength="12" autocomplete="new-password"></label>
-            <label>May <select name="role"><option value="analyst">work on cases</option><option value="viewer">read only</option><option value="admin">do everything</option></select></label>
-            <button class="main">Add</button>
-          </form>
-          <p class="wrong" role="alert"></p>
+          <table class="stack" id="people"><thead><tr><th>Name</th><th>May</th><th>Account</th><th><span class="unseen">Change</span></th></tr></thead><tbody aria-busy="true"></tbody></table>
+          <p class="buttons"><button type="button" id="addPerson">Add a person</button></p>
         </section>
         <section class="sheet padded">
           <h2>What EviForge can examine</h2>
-          <table id="modules"><thead><tr><th>Module</th><th>What it does</th></tr></thead><tbody></tbody></table>
+          <table class="stack" id="modules"><thead><tr><th>Module</th><th>What it does</th></tr></thead><tbody></tbody></table>
         </section>
         <section class="sheet padded">
           <h2>Audit log</h2>
-          <p class="soft">The last {{ log | length }} actions of everyone.</p>
-          <div class="wide"><table><thead><tr><th>Time (UTC)</th><th>Who</th><th>What</th><th>From</th></tr></thead><tbody>
+          <p class="soft">What everyone did most recently, across all cases. Nothing can be removed from this list here.</p>
+          <table class="log stack" id="audit"><thead><tr><th>Time (UTC)</th><th>Who</th><th>What</th></tr></thead><tbody>
             {% for row in log %}
-            <tr><td class="when">{{ row.ts | clock }}</td><td>{{ row.actor }}</td><td>{{ row.action }}</td><td>{{ row.ip or "" }}</td></tr>
+            <tr{% if loop.index > 20 %} hidden{% endif %}><td class="when soft">{{ row.time | clock }}</td><td title="{{ "From " ~ row.ip if row.ip else "" }}">{{ row.who }}</td><td title="{{ row.action }}">{{ row.what }}{% if row.case %}, <a href="/web/cases/{{ row.case_id }}"><bdi>{{ row.case }}</bdi></a>{% endif %}</td></tr>
             {% endfor %}
-          </tbody></table></div>
+          </tbody></table>
+          {% if log | length > 20 %}<p class="buttons"><button type="button" class="small" id="moreAudit">Show the last {{ log | length }}</button></p>{% endif %}
         </section>
       </div>
-      <aside>
+      <aside aria-label="This server">
         <form class="sheet padded" id="limits">
           <h2>Limits</h2>
           <label>Largest upload, in MB <input name="max_upload_bytes" type="number" min="1" placeholder="1024"><small>Larger files go through the import folder</small></label>
-          <label>Largest preview, in MB <input name="max_artifact_preview_bytes" type="number" min="1" placeholder="1"></label>
+          <label>Largest preview, in MB <input name="max_artifact_preview_bytes" type="number" min="1" placeholder="1"><small>Larger results have to be saved first</small></label>
+          <p class="wrong" role="alert"></p>
           <button>Save the limits</button>
         </form>
         <section class="sheet padded">
@@ -48,7 +44,7 @@
           <dl class="facts">
             {% for name, place in places.items() %}<dt>{{ name }}</dt><dd><code>{{ place }}</code></dd>{% endfor %}
             <dt>Version</dt><dd>{{ version }}</dd>
-            <dt>Authorisation</dt><dd>{{ "Confirmed by " ~ ack.actor ~ " on " ~ (ack.ts | clock) if ack else "Not confirmed" }}</dd>
+            <dt>Consent</dt><dd>{{ "Confirmed by " ~ confirmed if confirmed else "Not confirmed" }}</dd>
           </dl>
         </section>
       </aside>
