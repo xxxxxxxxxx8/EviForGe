@@ -1,8 +1,8 @@
 import os
-import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -16,9 +16,11 @@ from eviforge.core.auth import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     Token,
     create_access_token,
+    forget_setup_code,
     get_current_active_user,
+    new_user,
+    setup_code,
     verify_password,
-    get_password_hash,
 )
 from eviforge.core.db import create_session_factory, get_setting, set_setting
 from eviforge.core.models import User
@@ -28,7 +30,7 @@ from eviforge.config import ACK_TEXT, load_settings
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 _MEM_RATE_LIMIT: dict[str, tuple[int, float]] = {}
-USERNAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{1,48}[a-zA-Z0-9]$")
+_FIRST_ACCOUNT = Lock()
 
 
 def _client_ip(request: Request) -> str:
@@ -56,7 +58,7 @@ def _enforce_login_rate_limit(request: Request, *, redis_url: str) -> None:
     key = f"eviforge:ratelimit:login:{ip}:{bucket}"
 
     try:
-        r = Redis.from_url(redis_url)
+        r = Redis.from_url(redis_url, socket_connect_timeout=1, socket_timeout=1)
         n = int(r.incr(key))
         if n == 1:
             r.expire(key, window)
@@ -68,9 +70,9 @@ def _enforce_login_rate_limit(request: Request, *, redis_url: str) -> None:
     except Exception:
         # Fallback: in-memory per-process.
         now = time.time()
+        for old in [name for name, (_, expires) in list(_MEM_RATE_LIMIT.items()) if now > expires]:
+            _MEM_RATE_LIMIT.pop(old, None)
         count, expires = _MEM_RATE_LIMIT.get(key, (0, now + window))
-        if now > expires:
-            count, expires = 0, now + window
         count += 1
         _MEM_RATE_LIMIT[key] = (count, expires)
         if count > limit:
@@ -80,21 +82,22 @@ def _setup_enabled() -> bool:
     return os.getenv("EVIFORGE_SETUP_ENABLED", "0") == "1"
 
 
-def _setup_token() -> str | None:
-    token = os.getenv("EVIFORGE_SETUP_TOKEN", "").strip()
-    return token or None
-
-
 def _bootstrap_hint(*, remote_bootstrap_enabled: bool) -> str:
     if remote_bootstrap_enabled:
-        return (
-            "Set EVIFORGE_ADMIN_PASSWORD and restart/redeploy, or open /web/setup "
-            "and complete first-run setup with EVIFORGE_SETUP_TOKEN."
-        )
-    return (
-        "Set EVIFORGE_ADMIN_PASSWORD and restart/redeploy, or configure "
-        "EVIFORGE_SETUP_TOKEN for secure first-run setup at /web/setup."
-    )
+        return "Nobody has an account yet. Open the address that EviForge printed when it started, or set EVIFORGE_ADMIN_PASSWORD and start it again."
+    return "Nobody has an account yet. Set EVIFORGE_ADMIN_PASSWORD, or EVIFORGE_SETUP_TOKEN for /web/setup, and start EviForge again."
+
+
+def _code_in(text: str | None) -> str:
+    """The setup code, also when somebody pastes the whole address that it came in."""
+    return (text or "").strip().rsplit("token=", 1)[-1]
+
+
+def _count_accounts(request: Request, session) -> int:
+    """An account can also come from the command line, so the pages have to hear about it."""
+    number = session.query(User).count()
+    request.app.state.setup_required = number == 0
+    return number
 
 
 class AckRequest(BaseModel):
@@ -109,11 +112,11 @@ class BootstrapRequest(BaseModel):
 
 @router.get("/bootstrap/status")
 def bootstrap_status(request: Request):
-    remote_bootstrap_enabled = _setup_token() is not None
+    remote_bootstrap_enabled = setup_code() is not None
     settings = load_settings()
     SessionLocal = create_session_factory(settings.database_url)
     with SessionLocal() as session:
-        count = session.query(User).count()
+        count = _count_accounts(request, session)
     return {
         "setup_required": count == 0,
         "setup_enabled": _setup_enabled(),
@@ -126,71 +129,38 @@ def bootstrap_status(request: Request):
 @router.post("/bootstrap")
 def bootstrap_admin(request: Request, req: BootstrapRequest):
     """
-    Create the first admin user.
-
-    Allowed modes:
-      - local/dev convenience: EVIFORGE_SETUP_ENABLED=1
-      - secure remote setup: EVIFORGE_SETUP_TOKEN=<one-time secret>
-
-    Production-safe bootstrap via EVIFORGE_ADMIN_PASSWORD remains supported.
+    Create the first admin user. It takes the setup code: the one from EVIFORGE_SETUP_TOKEN,
+    or else the one that the server printed when it started. EVIFORGE_SETUP_ENABLED=1 asks for none.
     """
-    setup_enabled = _setup_enabled()
-    configured_setup_token = _setup_token()
-    token_bootstrap_enabled = configured_setup_token is not None
-
-    if not setup_enabled and not token_bootstrap_enabled:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "error": "setup_disabled",
-                "hint": _bootstrap_hint(remote_bootstrap_enabled=False),
-            },
-        )
-
-    if token_bootstrap_enabled and not setup_enabled:
-        provided_token = (req.setup_token or "").strip()
-        if not provided_token or not secrets.compare_digest(provided_token, configured_setup_token):
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "error": "invalid_setup_token",
-                    "hint": "Provide the EVIFORGE_SETUP_TOKEN configured for this deployment.",
-                },
-            )
-
-    username = req.username.strip() or "admin"
-    if not USERNAME_RE.match(username):
-        raise HTTPException(status_code=400, detail="Invalid username (use 3-50 chars: letters, digits, . _ -)")
-    if len(req.password) < 12:
-        raise HTTPException(status_code=400, detail="Password too short (min 12 chars)")
-
     settings = load_settings()
     SessionLocal = create_session_factory(settings.database_url)
-    with SessionLocal() as session:
-        if session.query(User).count() != 0:
-            raise HTTPException(status_code=409, detail="Users already exist")
+    with _FIRST_ACCOUNT, SessionLocal() as session:
+        if _count_accounts(request, session):
+            raise HTTPException(status_code=409, detail="There is an account already. Sign in with it")
 
-        u = User(username=username, hashed_password=get_password_hash(req.password), role="admin", is_active=True)
-        session.add(u)
-        session.commit()
+        _enforce_login_rate_limit(request, redis_url=settings.redis_url)
+        if not _setup_enabled():
+            expected = setup_code()
+            if not expected:
+                raise HTTPException(status_code=403, detail={"error": "setup_disabled", "hint": _bootstrap_hint(remote_bootstrap_enabled=False)})
+            if not secrets.compare_digest(_code_in(req.setup_token).encode("utf-8", "replace"), expected.encode("utf-8", "replace")):
+                hint = "This setup code does not fit. Take the address that EviForge printed when it started this time."
+                raise HTTPException(status_code=403, detail={"error": "invalid_setup_token", "hint": hint})
 
+        username = req.username.strip() or "admin"
         try:
-            audit_from_user(
-                session,
-                action="auth.bootstrap",
-                user=u,
-                request=request,
-                details={"note": "First admin user created via bootstrap endpoint"},
-            )
+            user = new_user(session, username, req.password, "admin")
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+        session.commit()
+        try:
+            audit_from_user(session, action="auth.bootstrap", user=user, request=request, details={"note": "First admin user created via bootstrap endpoint"})
             session.commit()
         except Exception:
             pass
 
-    try:
-        request.app.state.setup_required = False
-    except Exception:
-        pass
-
+    forget_setup_code()
+    request.app.state.setup_required = False
     return {"ok": True, "username": username, "role": "admin"}
 
 
@@ -218,7 +188,7 @@ def ack(req: AckRequest):
     return {"acknowledged": True}
 
 @router.post("/token", response_model=Token)
-async def login_for_access_token(
+def login_for_access_token(
     request: Request,
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()]
 ):
@@ -227,8 +197,8 @@ async def login_for_access_token(
     SessionLocal = create_session_factory(settings.database_url)
     
     with SessionLocal() as session:
-        if session.query(User).count() == 0:
-            remote_bootstrap_enabled = _setup_token() is not None
+        if _count_accounts(request, session) == 0:
+            remote_bootstrap_enabled = setup_code() is not None
             raise HTTPException(
                 status_code=503,
                 detail={

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
+import re
 import secrets
+import sys
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -20,6 +22,9 @@ from eviforge.core.models import User
 
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60
+USERNAME_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{1,48}[a-zA-Z0-9]")
+SHORTEST_PASSWORD = 12
+ROLES = {"admin": "does everything", "analyst": "works on cases", "viewer": "only reads"}
 
 # These were printed in earlier versions of this repository, so everyone knows them.
 PUBLIC_KEYS = {"eviforge-dev-insecure", "change-me-to-a-long-random-secret"}
@@ -141,62 +146,76 @@ async def ack_dependency():
             )
 
 
+_code_of_this_run: str | None = None
+
+
+def setup_code() -> str | None:
+    """What opens /web/setup while nobody has an account: EVIFORGE_SETUP_TOKEN, or a code that only the memory of this server knows."""
+    return os.getenv("EVIFORGE_SETUP_TOKEN", "").strip() or _code_of_this_run
+
+
+def forget_setup_code() -> None:
+    global _code_of_this_run
+    _code_of_this_run = None
+
+
+def _offer_setup() -> None:
+    """Tell whoever started the server how to make the first account."""
+    global _code_of_this_run
+    page, more = f"{load_settings().address}/web/setup", ""
+    if os.getenv("EVIFORGE_SETUP_TOKEN", "").strip():
+        more = " with the setup code from EVIFORGE_SETUP_TOKEN"
+    elif os.getenv("EVIFORGE_SETUP_ENABLED", "0") != "1":
+        _code_of_this_run = secrets.token_urlsafe(24)
+        page += f"?token={_code_of_this_run}"
+    print(f"First start. Create your account here{more}: {page}", file=sys.stderr, flush=True)
+
+
+def new_user(session: Session, name: str, password: str, role: str) -> User:
+    """Add an account. A ValueError says in plain words what is wrong with it. The caller commits."""
+    if role not in ROLES:
+        raise ValueError(f"There is no role {role!r}. Choose one of {', '.join(ROLES)}")
+    if not USERNAME_RE.fullmatch(name):
+        raise ValueError("Invalid username (use 3-50 chars: letters, digits, . _ -)")
+    user = User(username=name, hashed_password=hash_new(password), role=role, is_active=True)
+    session.add(user)
+    return user
+
+
+def hash_new(password: str) -> str:
+    if len(password) < SHORTEST_PASSWORD:
+        raise ValueError(f"Password too short (min {SHORTEST_PASSWORD} chars)")
+    return get_password_hash(password)
+
+
 def ensure_bootstrap_admin(session: Session) -> None:
-    """
-    Production-safe bootstrap: if there are no users, create an admin user
-    using env vars. This avoids the insecure "create admin on first login"
-    anti-pattern.
+    """Make sure that somebody can sign in.
 
-    Env:
-      - EVIFORGE_ADMIN_USERNAME (default: admin)
-      - EVIFORGE_ADMIN_PASSWORD (required to bootstrap)
+    With EVIFORGE_ADMIN_PASSWORD that is the account EVIFORGE_ADMIN_USERNAME (admin), which is made or repaired at every start.
+    Without it, and as long as there is no account at all, the server prints the address where the first one is made.
     """
-    username = os.getenv("EVIFORGE_ADMIN_USERNAME", "admin").strip() or "admin"
+    forget_setup_code()
+    username = os.getenv("EVIFORGE_ADMIN_USERNAME", "").strip() or "admin"
     password = os.getenv("EVIFORGE_ADMIN_PASSWORD")
-    enforce_env_admin = os.getenv("EVIFORGE_ENFORCE_ENV_ADMIN", "1") == "1"
+    nobody = session.query(User).count() == 0
 
+    if nobody and password:
+        session.add(User(username=username, hashed_password=get_password_hash(password), role="admin", is_active=True))
+        session.commit()
+    elif nobody:
+        if not (os.getenv("VERCEL") == "1" or os.getenv("VERCEL_ENV")):
+            _offer_setup()
+    elif password and os.getenv("EVIFORGE_ENFORCE_ENV_ADMIN", "1") == "1":
+        user = session.query(User).filter_by(username=username).first()
+        if user:
+            user.role, user.is_active = "admin", True
+            if not _fits(password, user.hashed_password):
+                user.hashed_password = get_password_hash(password)
+            session.commit()
+
+
+def _fits(password: str, known: str) -> bool:
     try:
-        user_count = session.query(User).count()
-    except Exception:
-        return
-
-    # Keep configured env admin usable even if DB already exists.
-    if enforce_env_admin:
-        existing = session.query(User).filter(User.username == username).first()
-        if existing:
-            changed = False
-            if existing.role != "admin":
-                existing.role = "admin"
-                changed = True
-            if not existing.is_active:
-                existing.is_active = True
-                changed = True
-            if password:
-                needs_password_update = False
-                try:
-                    needs_password_update = not verify_password(password, existing.hashed_password)
-                except Exception:
-                    needs_password_update = True
-                if needs_password_update:
-                    existing.hashed_password = get_password_hash(password)
-                    changed = True
-            if changed:
-                session.add(existing)
-                session.commit()
-            return
-
-    if user_count != 0:
-        return
-
-    if not password:
-        return
-
-    session.add(
-        User(
-            username=username,
-            hashed_password=get_password_hash(password),
-            role="admin",
-            is_active=True,
-        )
-    )
-    session.commit()
+        return verify_password(password, known)
+    except (TypeError, ValueError):
+        return False
