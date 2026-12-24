@@ -48,6 +48,7 @@ STARTS = [
     (b"MSCF", Kind("Windows cabinet", "archive", (".cab", ".msu"))),
     (b"\x7fELF", Kind("Linux program", "program", (".elf", ".so", ".o", ".ko", ".bin", ".run"))),
     (b"\xcf\xfa\xed\xfe", Kind("Mac program", "program", (".dylib", ".bundle", ".o"))),
+    (b"\xce\xfa\xed\xfe", Kind("Mac program", "program", (".dylib", ".bundle", ".o"))),
     (b"\xca\xfe\xba\xbe", Kind("Java class or Mac program", "program", (".class", ".dylib"))),
     (b"dex\n", Kind("Android program", "program", (".dex",))),
     (b"\0asm", Kind("WebAssembly program", "program", (".wasm",))),
@@ -55,7 +56,10 @@ STARTS = [
     (b"EVF\x09\x0d\x0a\xff\0", Kind("EnCase disk image", "image", (".e01",))),
     (b"KDMV", Kind("VMware disk", "image", (".vmdk",))),
     (b"QFI\xfb", Kind("QEMU disk", "image", (".qcow2", ".qcow"))),
-    (b"vhdxfile", Kind("Hyper-V disk", "image", (".vhdx",))),
+    (b"vhdxfile", Kind("Hyper-V disk", "image", (".vhdx", ".avhdx"))),
+    (b"conectix", Kind("Hyper-V disk", "image", (".vhd",))),
+    (b"EVF2\r\n\x81\0", Kind("New EnCase disk image", "image", (".ex01",))),
+    (b"AFF10\r\n\0", Kind("AFF disk image", "image", (".aff",))),
     (b"MDMP", Kind("Windows crash dump", "memory", (".dmp", ".mdmp"))),
     (b"\x1a\x45\xdf\xa3", Kind("Matroska video", "media", (".mkv", ".webm"))),
     (b"OggS", Kind("Ogg sound", "media", (".ogg", ".oga", ".ogv", ".opus"))),
@@ -75,6 +79,8 @@ OPEN_DOCUMENT = {
     b"application/vnd.oasis.opendocument.presentation": Kind("OpenDocument slides", "office", (".odp",)),
     b"application/epub+zip": Kind("E-book", "archive", (".epub",)),
 }
+# Marks of disks and file systems that do not begin with the first byte.
+DISKS = [(512, b"EFI PART"), (4096, b"EFI PART"), (0, b"LUKS\xba\xbe"), (0, b"XFSB"), (3, b"-FVE-FS-"), (32, b"NXSB"), (1024, b"H+\0\4"), (1024, b"HX\0\5"), (0x10040, b"_BHRfS_M"), (512, b"LABELONE"), (4086, b"SWAPSPACE2")]
 MAIL = Kind("E-mail", "mail", (".eml", ".emlx", ".mht", ".txt"))
 MAILBOX = Kind("Mailbox", "mail", (".mbox", ".mbx"))
 LOG = Kind("Log", "log")
@@ -111,9 +117,11 @@ def recognise(path: Path) -> Kind:
         return Kind("BMP picture", "picture", (".bmp", ".dib"))
     if head[257:262] == b"ustar":
         return Kind("TAR archive", "archive", (".tar",))
+    if head[64:68] == b"\x7f\x10\xda\xbe":
+        return Kind("VirtualBox disk", "image", (".vdi",))
     if head[0x8001:0x8006] == b"CD001":
         return Kind("CD or DVD image", "image", (".iso",))
-    if _is_disk(head):
+    if _is_disk(head) or not any(head[:512]) and _was_a_disk(path, head):
         return Kind("Disk image", "disk", (".img", ".dd", ".raw", ".bin", ".ima", ".001", ".vhd"))
     if b"%PDF-" in head[:1024]:
         return Kind("PDF document", "pdf", (".pdf",))
@@ -137,15 +145,45 @@ def _inside_zip(path: Path) -> Kind:
 
 
 def _is_disk(head: bytes) -> bool:
-    if head[512:520] == b"EFI PART" or head[0x438:0x43A] == b"\x53\xef" or head.startswith((b"LUKS\xba\xbe", b"XFSB")) or head[3:11] == b"-FVE-FS-":
+    if any(head[at:at + len(mark)] == mark for at, mark in DISKS) or has_ext_numbers(head[1024:1124]):
         return True
     if head[510:512] != b"\x55\xaa":
         return False
-    if head[3:11] in (b"NTFS    ", b"EXFAT   ") or head[54:57] == b"FAT" or head[82:85] == b"FAT":
+    if head[3:11] in (b"NTFS    ", b"EXFAT   ") or head[54:57] == b"FAT" or head[82:85] == b"FAT" or has_fat_numbers(head):
         return True
     entries = [head[at:at + 16] for at in range(446, 510, 16)]
     used = [entry for entry in entries if entry[4]]
     return bool(used) and all(entry[0] in (0, 0x80) for entry in entries) and all(any(entry[8:16]) for entry in used)
+
+
+def has_ext_numbers(block: bytes) -> bool:
+    """Two bytes alone also turn up by chance. The numbers around them have to make sense for a Linux file system."""
+    if len(block) < 100 or block[56:58] != b"\x53\xef":
+        return False
+    size, state, errors, revision = struct.unpack_from("<I", block, 24)[0], *struct.unpack_from("<HH", block, 58), struct.unpack_from("<I", block, 76)[0]
+    return size <= 6 and state < 8 and errors < 8 and revision < 2 and all(struct.unpack_from("<II", block))
+
+
+def has_fat_numbers(boot: bytes) -> bool:
+    """Some cameras leave out the word FAT. The numbers at the start have to make sense then."""
+    if len(boot) < 512 or boot[0] not in (0xEB, 0xE9):
+        return False
+    sector, per, reserved, copies = struct.unpack_from("<HBHB", boot, 11)
+    return sector in (512, 1024, 2048, 4096) and per.bit_count() == 1 and reserved > 0 and copies in (1, 2) and boot[21] >= 0xF0 and any(boot[19:21] + boot[32:36])
+
+
+def _was_a_disk(path: Path, head: bytes) -> bool:
+    """When the start was wiped, a copy of the partition table or of the first sector is still there."""
+    if head[6 * 512 + 82:][:5] == b"FAT32" or head[12 * 512 + 3:][:8] == b"EXFAT   ":
+        return True
+    with path.open("rb") as file:
+        for sector in (512, 4096):
+            if path.stat().st_size > sector:
+                file.seek(-sector, 2)
+                end = file.read(12)
+                if end.startswith(b"EFI PART") or end[3:11] == b"NTFS    ":
+                    return True
+    return False
 
 
 def decode(data: bytes) -> str | None:
