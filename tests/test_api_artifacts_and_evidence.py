@@ -98,3 +98,28 @@ def test_evidence_upload_and_download_roundtrip(client: TestClient) -> None:
     assert r.status_code == 200
     assert r.content == b"hello"
 
+
+@pytest.mark.parametrize(
+    ("sent", "kept"),
+    [
+        ("night traffic.pcap", "night traffic.pcap"),
+        ("C:\\Users\\analyst\\disk.img", "disk.img"),
+        ("../../etc/passwd", "passwd"),
+    ],
+)
+def test_uploaded_evidence_keeps_its_own_name(client: TestClient, sent: str, kept: str) -> None:
+    headers = _auth_headers(client)
+    case_id = _create_case(client, headers)
+    r = client.post(f"/api/cases/{case_id}/evidence/upload", headers=headers, files={"file": (sent, b"hello")})
+    assert r.status_code == 200
+    assert r.json()["name"] == kept
+    listed = client.get(f"/api/cases/{case_id}/evidence", headers=headers).json()
+    assert [item["filename"] for item in listed] == [kept]
+
+
+def test_upload_name_limits() -> None:
+    from eviforge.api.routes.evidence import _upload_name
+
+    assert _upload_name("..") == _upload_name(None) == _upload_name("/") == ""
+    assert _upload_name("bad\x00name\n.bin") == "badname.bin"
+    assert len(_upload_name("\U0001f41e" * 300 + ".bin").encode()) <= 200

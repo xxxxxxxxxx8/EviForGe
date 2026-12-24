@@ -138,6 +138,14 @@ def ingest_evidence_alias(request: Request, case_id: str, req: IngestRequest, _u
     return _ingest_from_import(request, case_id=case_id, filename=req.filename, user=_user)
 
 
+def _upload_name(raw: str | None) -> str:
+    """The name the analyst's file had, without folders, control characters or an extreme length."""
+    name = Path((raw or "").replace("\\", "/")).name
+    name = "".join(char for char in name if char.isprintable())
+    name = name.encode("utf-8", "ignore")[-200:].decode("utf-8", "ignore").strip()
+    return "" if name in {".", ".."} else name
+
+
 @router.post("/{case_id}/evidence/upload")
 def upload_evidence(
     request: Request,
@@ -162,7 +170,7 @@ def upload_evidence(
     if max_bytes is None:
         max_bytes = 1024 * 1024 * 1024  # 1 GiB default
 
-    safe_name = Path(file.filename or "").name
+    safe_name = _upload_name(file.filename)
     if not safe_name:
         raise HTTPException(status_code=400, detail="Missing filename")
 
@@ -197,7 +205,7 @@ def upload_evidence(
             raise HTTPException(status_code=404, detail="Case not found")
 
         try:
-            evidence = ingest_file(session, settings, case_id, tmp_path, user=_user.username)
+            evidence = ingest_file(session, settings, case_id, tmp_path, user=_user.username, filename=safe_name)
             try:
                 audit_from_user(
                     session,

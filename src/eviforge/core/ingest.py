@@ -31,7 +31,8 @@ def ingest_file(
     settings: Settings,
     case_id: str,
     source_path: Path,
-    user: str = "system"
+    user: str = "system",
+    filename: str | None = None,
 ) -> Evidence:
     """
     Ingest a file into the case vault.
@@ -41,6 +42,7 @@ def ingest_file(
     4. Create Evidence record.
     5. Log custody action.
     """
+    filename = filename or source_path.name
     if not source_path.exists():
         raise FileNotFoundError(f"Source file not found: {source_path}")
 
@@ -52,7 +54,7 @@ def ingest_file(
     evidence_id = str(uuid.uuid4())
     dest_dir = settings.vault_dir / case_id / "evidence" / evidence_id
     dest_dir.mkdir(parents=True, exist_ok=True)
-    dest_path = dest_dir / source_path.name
+    dest_path = dest_dir / filename
     
     # 2. Copy file (read-only destination ideally, but fs permissions later)
     shutil.copy2(source_path, dest_path)
@@ -87,7 +89,7 @@ def ingest_file(
         case_id, 
         user, 
         "Evidence Ingested", 
-        f"File: {source_path.name}, SHA256: {src_sha256}, UUID: {evidence_id}"
+        f"File: {filename}, SHA256: {src_sha256}, UUID: {evidence_id}"
     )
 
     # 6. File-based chain-of-custody (tamper-evident hash chain)
@@ -97,7 +99,7 @@ def ingest_file(
         action="evidence.ingest",
         details={
             "evidence_id": evidence_id,
-            "filename": source_path.name,
+            "filename": filename,
             "source": str(source_path),
             "vault_relpath": str(dest_path.relative_to(settings.vault_dir)),
             "size": file_size,
