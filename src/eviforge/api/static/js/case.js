@@ -1,10 +1,10 @@
-import { api, busy, fill, find, make } from './base.js';
+import { bindKeySwitch, busy, count, fill, find, keysAreOn, make, openWindow, say, trouble } from './base.js';
 import * as card from './case/card.js';
 import * as custody from './case/custody.js';
 import * as exhibits from './case/exhibits.js';
 import * as files from './case/files.js';
 import * as findings from './case/findings.js';
-import { TABS, ask, chosen, here, move, readAddress } from './case/here.js';
+import { TABS, ask, chosen, forget, here, look, move, readAddress } from './case/here.js';
 import * as links from './case/links.js';
 import * as scale from './case/scale.js';
 import * as search from './case/search.js';
@@ -14,89 +14,157 @@ import * as watchlist from './case/watchlist.js';
 const VIEWS = { findings, timeline, links, files, watchlist, custody };
 const panel = find('panel');
 const tabs = Object.fromEntries(TABS.map(name => [name, find(`tab-${name}`)]));
-let modules = [], waiting = null, turn = 0;
+let waiting = null, turn = 0, since = 0;
 
+const atWork = () => here.exhibits.reduce((sum, { running }) => sum + running, 0);
+
+/** Above the panel stands what the page leaves out, each with a button that brings it back. */
 function drawFilter() {
-  const item = chosen();
-  const words = [item && `exhibit ${item.number}`, here.from && scale.inWords(here.from)].filter(Boolean).join(', ');
-  const line = find('only');
-  line.hidden = !words && !here.q;
-  fill(line, here.q ? `Search for “${here.q}”` : `Only ${words}`, make('button', { type: 'button', class: 'quiet', onclick: () => move(here.q ? { q: '' } : { exhibit: null, from: null, to: null }) }, here.q ? 'Leave the search' : 'Show the whole case'));
+  const line = find('only'), item = chosen();
+  const chip = (words, name, changes) => make('button', { type: 'button', class: 'small', 'aria-label': `Stop showing only ${name}`, onclick: () => { move(changes); panel.focus(); } }, words, make('span', { class: 'cross', 'aria-hidden': 'true' }, '×'));
+  line.hidden = !here.q && !item && !here.from;
+  if (here.q) return fill(line, make('span', {}, `Search for “${here.q}”`), make('button', { type: 'button', class: 'small', onclick: () => { move({ q: '' }); panel.focus(); } }, 'Leave the search'));
+  const time = here.from && scale.rangeInWords(here.from, here.to);
+  fill(line, make('span', {}, 'Only'), item && chip(`exhibit ${item.number}`, `exhibit ${item.number}`, { exhibit: null }), time && chip(time, time, { from: null, to: null }));
+}
+
+function markTabs() {
+  for (const [name, tab] of Object.entries(tabs)) {
+    const active = name === here.tab && !here.q;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = name === here.tab ? 0 : -1;
+  }
+  if (here.q) panel.setAttribute('aria-label', 'Search results');
+  else panel.removeAttribute('aria-label');
+  here.q ? panel.removeAttribute('aria-labelledby') : panel.setAttribute('aria-labelledby', `tab-${here.tab}`);
 }
 
 async function drawPanel() {
   const mine = turn += 1;
-  panel.setAttribute('aria-busy', 'true');
-  for (const [name, tab] of Object.entries(tabs)) {
-    const active = name === here.tab && !here.q;
-    tab.setAttribute('aria-selected', String(active));
-    tab.tabIndex = active || (here.q && name === 'findings') ? 0 : -1;
-  }
-  panel.setAttribute('aria-labelledby', `tab-${here.tab}`);
+  markTabs();
   drawFilter();
-  const stage = document.createElement('div');
-  await (here.q ? search : VIEWS[here.tab]).show(stage, everything => (everything ? load() : drawPanel()));
+  panel.setAttribute('aria-busy', 'true');
+  const stage = make('div');
+  try {
+    await (here.q ? search : VIEWS[here.tab]).show(stage, changed);
+  } catch (error) {
+    if (!error.status) console.error(error);
+    fill(stage, trouble(error, drawPanel));
+  }
   if (mine === turn) fill(panel, ...stage.childNodes);
 }
 
-/** Fetch what the page is about. While modules work, look again every second. */
-async function load() {
+/** While modules work, a list that grows under somebody's eyes is a nuisance. Whoever reads gets a button instead. */
+function offerPanel() {
+  const reading = panel.contains(document.activeElement) || panel.getBoundingClientRect().top < 0;
+  if (!reading) return drawPanel();
+  panel.querySelector('.fresh')?.remove();
+  panel.prepend(make('button', { type: 'button', class: 'small fresh', onclick: () => { panel.focus(); drawPanel(); } }, 'There are new results. Show them'));
+}
+
+async function drawCount() {
+  const number = (await findings.current()).filter(({ status }) => status !== 'dismissed').length;
+  fill(tabs.findings, 'Findings ', number > 0 && make('b', {}, number.toLocaleString('en')));
+}
+
+const drawRest = () => Promise.all([scale.draw(true), card.draw(), drawCount()]);
+
+/** Fetch everything anew after somebody changed something. A view that has already put itself right says so. */
+async function changed(itself) {
+  forget();
+  await watch(true);
+  await Promise.all([drawRest(), itself !== 'itself' && drawPanel()]);
+}
+
+/** While modules work, look at them again and again: every second at first, less often when it takes long. */
+async function watch(quiet = false) {
   clearTimeout(waiting);
-  const before = here.exhibits.reduce((sum, { running }) => sum + running, 0);
+  const before = new Map(here.exhibits.map(item => [item.id, item.running]));
   here.exhibits = await ask('/evidence');
-  const running = here.exhibits.reduce((sum, item) => sum + item.running, 0);
   exhibits.draw();
-  if (running) waiting = setTimeout(() => busy(null, load), 1000);
-  if (running && before && before - running < 6) return;
-  await Promise.all([scale.draw(), drawPanel(), card.draw(load, modules), drawCounts()]);
-}
-
-async function drawCounts() {
-  const { open } = await ask('/findings');
-  fill(tabs.findings, 'Findings ', open > 0 && make('b', {}, String(open)));
-}
-
-function readNote({ note, closed_at }) {
-  find('note').textContent = [note, closed_at && `Closed on ${closed_at.slice(0, 10)}`].filter(Boolean).join('\n');
+  const working = atWork();
+  if (working) {
+    since ||= Date.now();
+    waiting = setTimeout(() => busy(null, watch), Math.min(5000, 1000 + (Date.now() - since) / 30));
+  }
+  const ready = here.exhibits.filter(item => before.get(item.id) && !item.running);
+  if (since && !working) {
+    since = 0;
+    const found = here.exhibits.reduce((sum, item) => sum + Object.values(item.findings).reduce((all, number) => all + number, 0), 0);
+    say(`Everything is examined. ${found ? `The case has ${count(found, 'finding')}.` : 'Nothing suspicious turned up.'}`);
+  }
+  if (quiet || !ready.length) return;
+  forget();
+  await Promise.all([drawRest(), offerPanel()]);
 }
 
 for (const [name, tab] of Object.entries(tabs)) {
   tab.onclick = () => move({ tab: name, q: '' });
   tab.onkeydown = ({ key }) => {
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[key];
-    if (step) {
-      const next = TABS.at((TABS.indexOf(name) + step) % TABS.length);
-      tabs[next].focus();
-      move({ tab: next, q: '' });
-    }
+    const next = { ArrowRight: TABS.indexOf(name) + 1, ArrowLeft: TABS.indexOf(name) - 1, Home: 0, End: -1 }[key];
+    if (next === undefined) return;
+    tabs[TABS.at(next % TABS.length)].focus();
+    move({ tab: TABS.at(next % TABS.length), q: '' });
   };
 }
+const words = find('search').q;
 find('search').onsubmit = event => {
   event.preventDefault();
-  move({ q: event.target.q.value.trim() });
+  move({ q: words.value.trim() });
+  if (words.value.trim()) panel.focus();
 };
-find('export').onclick = card.exportWindow;
-find('change').onclick = () => busy(null, async () => card.changeWindow(await ask('')));
-find('runPipelineBtn').onclick = ({ currentTarget }) => busy(currentTarget, async () => { await ask('/examine', { method: 'POST' }); await load(); });
-addEventListener('hashchange', () => {
-  readAddress();
-  find('search').q.value = here.q;
-  exhibits.draw();
-  busy(null, () => Promise.all([scale.draw(), drawPanel(), card.draw(load, modules)]));
-});
+words.addEventListener('search', () => { if (!words.value && here.q) move({ q: '' }); });
+
+if (find('export')) find('export').onclick = card.exportWindow;
+if (find('change')) find('change').onclick = () => busy(null, async () => card.changeWindow(await ask('')));
+if (find('reopen')) find('reopen').onclick = ({ currentTarget }) => busy(currentTarget, () => card.closeCase(false));
+find('runPipelineBtn').onclick = ({ currentTarget }) => busy(currentTarget, async () => { await ask('/examine', { method: 'POST' }); await changed(); });
+
+const note = find('note'), readAll = find('readAll');
+if (readAll) {
+  const measure = () => { readAll.hidden = note.classList.contains('long') && note.scrollHeight <= note.clientHeight + 2; };
+  new ResizeObserver(measure).observe(note);
+  readAll.onclick = () => {
+    const long = note.classList.toggle('long');
+    readAll.textContent = long ? 'Read all' : 'Show less';
+    readAll.setAttribute('aria-expanded', String(!long));
+  };
+}
+
+function keyWindow() {
+  const inside = find('keys').content.cloneNode(true);
+  bindKeySwitch(inside.querySelector('[name="keys"]'));
+  openWindow('Keys', [inside, make('div', { class: 'buttons' }, make('button', { type: 'button', class: 'main', data: { close: '' } }, 'Close'))]);
+}
+
 addEventListener('keydown', event => {
-  if (event.key === '/' && !event.target.closest('input, textarea, select')) {
+  if (event.ctrlKey || event.metaKey || event.altKey || !keysAreOn() || event.target.closest('input:not([type="checkbox"]), textarea, select, dialog')) return;
+  const { key } = event;
+  if (key === '/') {
     event.preventDefault();
-    find('search').q.focus();
-  }
+    words.focus();
+    words.select();
+  } else if (key === '?') keyWindow();
+  else if (/^\d$/.test(key) && (key === '0' || here.exhibits.some(({ number }) => number === Number(key)))) look(Number(key) || null);
+  else if (here.tab === 'findings' && !here.q && 'jkcdno'.includes(key)) findings.key(key);
 });
 
-readAddress();
-exhibits.listen(load);
+function read() {
+  readAddress();
+  words.value = here.q;
+}
+addEventListener('hashchange', () => {
+  read();
+  exhibits.draw();
+  busy(null, () => Promise.all([scale.draw(), drawPanel(), card.draw(), drawCount()]));
+});
+
+read();
+exhibits.listen(changed);
+card.listen(changed);
+drawFilter();
+markTabs();
 busy(null, async () => {
-  const [about, catalog] = await Promise.all([ask(''), api('/modules/catalog')]);
-  readNote(about);
-  modules = catalog.modules;
-  find('search').q.value = here.q;
-  await load();
+  await watch(true);
+  await Promise.all([drawRest(), drawPanel()]);
 });

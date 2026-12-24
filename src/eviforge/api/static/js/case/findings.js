@@ -1,75 +1,143 @@
-import { LEVELS, busy, clock, count, fill, level, make, marker, mayEdit, onSubmit, openWindow } from '../base.js';
-import { ask, chosen, here, inside, query } from './here.js';
+import { LEVELS, busy, capital, clock, count, find, fill, formWindow, level, make, marker, mayEdit, nothing, say } from '../base.js';
+import { ask, chosen, forget, here, inside, know, look, move } from './here.js';
 
-const only = { from: 'low', dismissed: false };
+const STEP = 50;
+const SHOWN = { kept: 'All but the dismissed', open: 'Not judged yet', confirmed: 'Confirmed', dismissed: 'Dismissed' };
+const fits = { kept: ({ status }) => status !== 'dismissed', open: ({ status }) => status === 'open', confirmed: ({ status }) => status === 'confirmed', dismissed: ({ status }) => status === 'dismissed' };
+const folded = new Set();
+let shown = 'kept';
 
-function where({ severity, time, place, module, author, status }) {
-  const parts = [make('span', { class: 'worst', data: { worst: severity } }, severity[0].toUpperCase() + severity.slice(1)),
-    status === 'confirmed' && make('span', { class: 'confirmed-mark' }, 'confirmed'),
-    time && make('span', { class: 'when' }, clock(time)),
-    place && make('code', {}, place),
-    make('span', {}, author ? `written down by ${author}` : `found by ${module}`)].filter(Boolean);
-  return make('p', { class: 'where' }, parts.map((part, number) => [number > 0 && ', ', part]));
+const patch = (item, json) => ask(`/findings/${item.id}`, { method: 'PATCH', json });
+
+/** All findings that belong to what the page is about: the chosen exhibit and the chosen time. */
+export async function current() {
+  const { findings } = await know('/findings');
+  return findings.filter(({ time, number }) => inside(time) && (!here.exhibit || number === here.exhibit));
 }
 
-function row(item, redraw) {
-  const node = make('li', { class: `finding ${item.status}` });
-  const change = json => async ({ currentTarget }) => busy(currentTarget, async () => {
-    Object.assign(item, await ask(`/findings/${item.id}`, { method: 'PATCH', json }));
-    draw();
-    redraw(item);
+function where({ time, place, module, author, status }) {
+  return make('p', { class: 'where' },
+    status === 'confirmed' && make('span', { class: 'confirmed-mark' }, 'Confirmed'),
+    time && make('button', { type: 'button', class: 'link when', title: 'Show this moment on the timeline', onclick: () => move({ tab: 'timeline', q: '', from: time.slice(0, 16), to: time.slice(0, 16) }) }, clock(time)),
+    place && make('code', {}, place),
+    make('span', {}, author ? `Added by ${author}` : `Found by ${module}`));
+}
+
+function noteWindow(item, done) {
+  formWindow({
+    title: 'Note', action: 'Save the note',
+    inside: [make('p', { class: 'soft' }, item.title), make('label', {}, 'What you know about it', make('textarea', { name: 'note', rows: 5, maxLength: 20000 }, item.note ?? ''))],
+    save: async ({ note }) => { Object.assign(item, await patch(item, { note })); done(); },
   });
-  const button = (text, json) => make('button', { type: 'button', class: 'quiet', onclick: change(json) }, text);
-  const remark = () => {
-    const form = make('form', { class: 'sheet dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Note' },
-      make('h2', {}, 'Your note'), make('p', { class: 'soft' }, item.title), make('textarea', { name: 'note', rows: 5, maxLength: 20000, 'aria-label': 'Your note' }, item.note ?? ''),
-      make('p', { class: 'wrong', role: 'alert' }), make('div', { class: 'buttons' }, make('button', { class: 'main' }, 'Save the note'), make('button', { type: 'button', class: 'quiet', 'data-close': true }, 'Cancel')));
-    const close = openWindow(form);
-    onSubmit(form, async ({ note }) => { Object.assign(item, await ask(`/findings/${item.id}`, { method: 'PATCH', json: { note } })); draw(); close(); });
-  };
+}
+
+/** One finding. `judged` hears about every change, and decides whether the finding still belongs into the list. */
+function row(item, judged) {
+  const node = make('li', { tabIndex: -1, data: { id: item.id } });
+  const name = `finding-${item.id}`;
+  const judge = status => ({ currentTarget }) => busy(currentTarget, async () => {
+    const before = item.status;
+    Object.assign(item, await patch(item, { status }));
+    draw();
+    judged(item, node, async () => { Object.assign(item, await patch(item, { status: before })); draw(); });
+  });
+  const button = (text, key, onclick) => make('button', { type: 'button', class: 'small', 'aria-describedby': name, data: { key }, onclick }, text);
   const draw = () => {
     node.className = `finding ${item.status}`;
-    fill(node, level(item.severity),
-      make('div', {}, make('h3', {}, item.title), item.why && make('p', {}, item.why), where(item), item.note && make('p', { class: 'remark' }, item.note),
-        mayEdit && make('div', { class: 'buttons' },
-          item.status === 'open' ? [button('Confirm', { status: 'confirmed' }), button('Dismiss', { status: 'dismissed' })] : button('Open again', { status: 'open' }),
-          make('button', { type: 'button', class: 'quiet', onclick: remark }, item.note ? 'Change the note' : 'Add a note'))),
-      make('div', { class: 'side' }, marker(item.number)));
+    fill(node, marker(item.number, look) ?? make('span'),
+      make('div', {}, make('h3', { id: name }, item.title), item.why && make('p', { class: 'why' }, item.why), where(item), item.note && make('p', { class: 'remark', dir: 'auto' }, item.note)),
+      mayEdit && make('div', { class: 'buttons' },
+        item.status === 'open' ? [button('Confirm', 'confirm', judge('confirmed')), button('Dismiss', 'dismiss', judge('dismissed'))] : button('Open again', 'open', judge('open')),
+        button(item.note ? 'Change the note' : 'Note', 'note', () => noteWindow(item, draw))));
   };
   draw();
   return node;
 }
 
-function writeDown(reload) {
-  const form = make('form', { class: 'sheet dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Write down a finding' },
-    make('h2', {}, 'Write down a finding'),
-    make('p', { class: 'soft' }, chosen() ? `It will belong to exhibit ${here.exhibit}.` : 'It will belong to the whole case. Choose an exhibit first if it comes from one file.'),
-    make('label', {}, 'What did you find?', make('input', { name: 'title', required: true, maxLength: 500, autocomplete: 'off' })),
-    make('label', {}, 'Why does it matter?', make('textarea', { name: 'why', rows: 4 })),
-    make('label', {}, 'How serious is it?', make('select', { name: 'severity' }, [...LEVELS].reverse().map(name => make('option', { selected: name === 'medium' }, name)))),
-    make('p', { class: 'wrong', role: 'alert' }), make('div', { class: 'buttons' }, make('button', { class: 'main' }, 'Write it down'), make('button', { type: 'button', class: 'quiet', 'data-close': true }, 'Cancel')));
-  const close = openWindow(form);
-  onSubmit(form, async ({ title, why, severity }) => { await ask('/findings', { method: 'POST', json: { title, why, severity, evidence_id: chosen()?.id } }); close(); reload(); });
+function addWindow(reload) {
+  formWindow({
+    title: 'Add a finding', action: 'Add the finding',
+    inside: [make('p', { class: 'soft' }, chosen() ? `It will belong to exhibit ${here.exhibit}.` : 'It will belong to the whole case. Choose an exhibit first if it comes from one file.'),
+      make('label', {}, 'What did you find?', make('input', { name: 'title', required: true, maxLength: 500, autocomplete: 'off' })),
+      make('label', {}, 'Why does it matter?', make('textarea', { name: 'why', rows: 4, maxLength: 20000 })),
+      make('label', {}, 'How serious is it?', make('select', { name: 'severity' }, LEVELS.map(name => make('option', { value: name, selected: name === 'medium' }, capital(name))))),
+      make('label', {}, 'When did it happen, in UTC? ', make('input', { name: 'time', type: 'datetime-local', step: 1 }), make('small', {}, 'Leave this empty if nobody knows'))],
+    save: async ({ title, why, severity, time }) => {
+      await ask('/findings', { method: 'POST', json: { title, why, severity, evidence_id: chosen()?.id, time: time ? `${time}Z` : null } });
+      say('The finding is in the list');
+      await reload();
+    },
+  });
 }
 
-export async function show(panel, reload) {
-  const all = (await ask(`/findings${query({ start: null, end: null })}`)).findings.filter(({ time }) => inside(time));
+function group(name, items, judged) {
   const list = make('ol', { class: 'findings' });
-  const draw = () => {
-    const dismissed = all.filter(({ status }) => status === 'dismissed').length;
-    const shown = all.filter(item => LEVELS.indexOf(item.severity) <= LEVELS.indexOf(only.from) && (only.dismissed || item.status !== 'dismissed'));
-    fill(list, shown.map(item => row(item, draw)));
-    hidden.hidden = !dismissed;
-    hidden.lastChild.textContent = ` Show ${count(dismissed, 'dismissed one', 'dismissed ones')}`;
-    empty.hidden = shown.length > 0;
+  const more = make('button', { type: 'button', class: 'small', onclick: () => { const first = list.children.length; grow(); list.children[first].focus(); } });
+  const grow = () => {
+    list.append(...items.slice(list.children.length, list.children.length + STEP).map(item => row(item, judged)));
+    const rest = items.length - list.children.length;
+    more.hidden = rest < 1;
+    more.textContent = `Show ${Math.min(STEP, rest)} more of ${rest}`;
   };
-  const hidden = make('label', {}, make('input', { type: 'checkbox', checked: only.dismissed, onchange: ({ target }) => { only.dismissed = target.checked; draw(); } }), make('span'));
-  const strength = make('select', { 'aria-label': 'How serious', onchange: ({ target }) => { only.from = target.value; draw(); } },
-    [['low', 'Everything'], ['medium', 'Medium and worse'], ['high', 'High and worse'], ['critical', 'Only critical']].map(([value, text]) => make('option', { value, selected: value === only.from }, text)));
-  const examined = here.exhibits.some(item => item.examined || item.running);
-  const empty = make('div', { class: 'nothing' },
-    make('h2', {}, all.length ? 'Nothing at this level' : examined ? 'Nothing suspicious' : 'Nothing examined yet'),
-    make('p', {}, all.length ? 'Choose “Everything” to see the rest.' : examined ? 'The rules found nothing here. That is no proof that nothing happened, so look at the timeline and the files too.' : 'Add a file above, and what EviForge finds in it shows up here.'));
-  fill(panel, make('div', { class: 'bar' }, make('div', {}, strength), hidden, make('button', { type: 'button', class: 'quiet right', data: { edit: '' }, onclick: () => writeDown(reload) }, 'Write one down')), list, empty);
+  grow();
+  const number = make('span', {}, items.length.toLocaleString('en'));
+  const node = make('details', { class: 'group', open: !folded.has(name), ontoggle: () => (node.open ? folded.delete(name) : folded.add(name)) }, make('summary', {}, level(name), make('h2', {}, capital(name)), number), list, more);
+  /** One finding less, without drawing the others again. */
+  node.lose = item => {
+    items.splice(items.indexOf(item), 1);
+    number.textContent = items.length.toLocaleString('en');
+    if (!list.children.length && items.length) grow();
+    node.hidden = !items.length;
+  };
+  return node;
+}
+
+export async function show(stage, changed) {
+  const all = await current();
+  const groups = make('div'), pick = make('select', { id: 'shown', 'aria-label': 'Which findings', data: { key: 'shown' }, onchange: ({ target }) => { shown = target.value; draw(); } });
+  const names = () => fill(pick, Object.entries(SHOWN).map(([value, text]) => make('option', { value, selected: value === shown }, `${text} (${all.filter(fits[value]).length})`)));
+  const nextTo = node => node.nextElementSibling ?? node.previousElementSibling ?? node.closest('.group')?.nextElementSibling?.querySelector('.finding') ?? find('panel');
+  const judged = (item, node, back) => {
+    forget();
+    names();
+    changed('itself');
+    if (fits[shown](item)) return;
+    const part = node.closest('.group'), next = nextTo(node), stood = node.contains(document.activeElement);
+    node.remove();
+    part.lose(item);
+    if (stood) (next.querySelector?.('.buttons button') ?? next).focus({ preventScroll: next === find('panel') });
+    if (!all.some(fits[shown])) draw();
+    say(`${{ confirmed: 'Confirmed', dismissed: 'Dismissed', open: 'Open again' }[item.status]}: ${item.title}`, { action: make('button', { type: 'button', onclick: ({ currentTarget }) => busy(currentTarget, async () => {
+      await back();
+      currentTarget.closest('.message').remove();
+      names();
+      draw();
+      groups.querySelector(`[data-id="${item.id}"]`)?.focus();
+      forget();
+      changed('itself');
+    }) }, 'Undo') });
+  };
+  const draw = () => {
+    const kept = all.filter(fits[shown]);
+    fill(groups, kept.length ? LEVELS.map(name => [name, kept.filter(({ severity }) => severity === name)]).filter(([, items]) => items.length).map(([name, items]) => group(name, items, judged)) : empty());
+  };
+  const empty = () => {
+    if (all.length) return nothing(shown === 'open' ? 'Everything is judged' : 'None of these', shown === 'open' ? 'You have confirmed or dismissed every finding here.' : 'The list above shows how many there are of each kind.');
+    if (here.from) return nothing('No finding in this time', 'Events without a finding stand on the timeline.', make('button', { type: 'button', onclick: () => move({ tab: 'timeline' }) }, 'Open the timeline'));
+    if (here.exhibits.some(item => item.running && (!here.exhibit || item.number === here.exhibit))) return nothing('Nothing found so far', 'The modules are still at work. What they find shows up here by itself.');
+    if (here.exhibits.some(item => item.examined && (!here.exhibit || item.number === here.exhibit))) return nothing('Nothing suspicious', 'No rule found anything here. That is no proof that nothing happened, so look at the timeline and the files too.');
+    if (!here.exhibits.length) return nothing('No evidence yet', mayEdit ? 'Drop files anywhere on this page: a disk image, a mail, a log, a capture, a registry hive. EviForge examines them at once.' : 'Nobody has added a file to this case.');
+    return nothing('Not examined yet', mayEdit ? 'Examine the evidence, and what EviForge finds shows up here.' : 'Nobody has examined the evidence yet.');
+  };
+  names();
+  fill(stage, (all.length > 0 || mayEdit) && make('div', { class: 'bar' }, all.length > 0 && pick, mayEdit && make('button', { type: 'button', class: 'small right', data: { key: 'add' }, onclick: () => addWindow(changed) }, 'Add a finding')), groups);
   draw();
+}
+
+/** Keys for whoever has hundreds of findings to go through. */
+export function key(name) {
+  const rows = [...find('panel').querySelectorAll('.group[open] > .findings > .finding')].filter(node => node.offsetParent);
+  const at = rows.indexOf(document.activeElement?.closest('.finding'));
+  if (name === 'j' || name === 'k') rows[at < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, at + (name === 'j' ? 1 : -1)))]?.focus();
+  else if (at >= 0) rows[at].querySelector(`[data-key="${{ c: 'confirm', d: 'dismiss', n: 'note', o: 'open' }[name]}"]`)?.click();
 }

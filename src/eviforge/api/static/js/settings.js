@@ -1,41 +1,60 @@
-import { api, base, busy, fill, find, make, onSubmit, openWindow, say } from './base.js';
+import { api, base, busy, fill, find, formWindow, make, onSubmit, say, trouble } from './base.js';
 
-const ROLES = { analyst: 'work on cases', viewer: 'read only', admin: 'do everything' };
+const ROLES = { analyst: 'Work on cases', viewer: 'Only read', admin: 'Do everything' };
+const ABOUT = { analyst: 'open cases, add evidence, judge findings', viewer: 'look at cases and reports', admin: 'also delete cases and manage people' };
 const MB = 1024 * 1024;
 
-function passwordWindow(person) {
-  const form = make('form', { class: 'sheet dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'New password' },
-    make('h2', {}, `New password for ${person.username}`), make('label', {}, 'Password', make('input', { name: 'password', type: 'password', required: true, minLength: 12, autocomplete: 'new-password' }), make('small', {}, 'At least 12 characters')),
-    make('p', { class: 'wrong', role: 'alert' }), make('div', { class: 'buttons' }, make('button', { class: 'main' }, 'Set the password'), make('button', { type: 'button', class: 'quiet', 'data-close': true }, 'Cancel')));
-  const close = openWindow(form);
-  onSubmit(form, async json => { await api(`/admin/users/${person.id}/reset-password`, { method: 'POST', json }); close(); say(`${person.username} has a new password`); });
+const role = chosen => make('label', {}, 'This person may', make('select', { name: 'role' }, Object.entries(ROLES).map(([value, text]) => make('option', { value, selected: value === chosen }, `${text}: ${ABOUT[value]}`))));
+const password = (words, required) => make('label', {}, words, make('input', { name: 'password', type: 'password', required, minLength: 12, autocomplete: 'new-password' }), make('small', {}, required ? 'At least 12 characters' : 'At least 12 characters. Leave this empty to keep the old one.'));
+
+function changeWindow(person) {
+  formWindow({
+    title: person.username, action: 'Save',
+    inside: [role(person.role), make('label', { class: 'tick' }, make('input', { type: 'checkbox', name: 'locked', checked: !person.is_active }), make('span', {}, 'Lock this account', make('small', {}, 'Nobody can sign in with it until it is unlocked'))), password('New password', false)],
+    save: async ({ role: chosen, locked, password: fresh }) => {
+      await api(`/admin/users/${person.id}`, { method: 'PATCH', json: { role: chosen, is_active: !locked } });
+      if (fresh) await api(`/admin/users/${person.id}/reset-password`, { method: 'POST', json: { password: fresh } });
+      say(fresh ? `Saved. ${person.username} has a new password.` : 'Saved');
+      await drawPeople();
+    },
+  });
 }
 
 async function drawPeople() {
-  const people = await api('/admin/users');
-  const change = (person, json) => busy(null, () => api(`/admin/users/${person.id}`, { method: 'PATCH', json })).finally(() => busy(null, drawPeople));
-  fill(find('people').tBodies[0], people.map(person => make('tr', {}, make('td', {}, person.username),
-    make('td', {}, make('select', { 'aria-label': `What ${person.username} may do`, onchange: ({ target }) => change(person, { role: target.value }) }, Object.entries(ROLES).map(([value, text]) => make('option', { value, selected: value === person.role }, text)))),
-    make('td', {}, make('select', { 'aria-label': `Account of ${person.username}`, onchange: ({ target }) => change(person, { is_active: target.value === 'on' }) }, make('option', { value: 'on', selected: person.is_active }, 'active'), make('option', { value: 'off', selected: !person.is_active }, 'locked'))),
-    make('td', {}, make('button', { type: 'button', class: 'quiet', onclick: () => passwordWindow(person) }, 'New password')))));
-  find('people').removeAttribute('aria-busy');
+  const body = find('people').tBodies[0];
+  try {
+    const people = (await api('/admin/users')).sort((a, b) => a.username.localeCompare(b.username));
+    fill(body, people.map(person => make('tr', {}, make('td', {}, make('strong', {}, person.username)), make('td', {}, ROLES[person.role]), make('td', { class: person.is_active ? 'soft' : null }, person.is_active ? 'Active' : 'Locked'),
+      make('td', { class: 'act' }, make('button', { type: 'button', class: 'small', data: { key: person.id }, 'aria-label': `Change ${person.username}`, onclick: () => changeWindow(person) }, 'Change')))));
+  } catch (error) {
+    fill(body, make('tr', {}, make('td', { colSpan: 4 }, trouble(error, drawPeople))));
+  }
 }
 
-const limits = find('limits');
-onSubmit(find('addPerson'), async (json, form) => { await api('/admin/users', { method: 'POST', json }); form.reset(); await drawPeople(); });
-onSubmit(limits, async values => {
-  await api('/admin/settings', { method: 'PATCH', json: { values: Object.fromEntries(Object.entries(values).map(([name, size]) => [name, size ? Math.round(size * MB) : null])) } });
-  say('Limits saved');
+find('addPerson').onclick = () => formWindow({
+  title: 'Add a person', action: 'Add the person',
+  inside: [make('label', {}, 'Name', make('input', { name: 'username', required: true, minLength: 3, maxLength: 50, pattern: '[a-zA-Z0-9][a-zA-Z0-9._\\-]+[a-zA-Z0-9]', title: 'Letters, digits, dots, hyphens and underscores', autocomplete: 'off', autocapitalize: 'none', spellcheck: false }), make('small', {}, 'Letters, digits, dots, hyphens and underscores')), password('Password', true), role('analyst')],
+  save: async json => { await api('/admin/users', { method: 'POST', json }); say(`${json.username} can sign in now`); await drawPeople(); },
 });
 
-busy(null, drawPeople);
+const limits = find('limits');
+onSubmit(limits, async values => {
+  await api('/admin/settings', { method: 'PATCH', json: { values: Object.fromEntries(Object.entries(values).map(([name, size]) => [name, size ? Math.round(size * MB) : null])) } });
+  say('The limits are saved');
+});
+if (find('moreAudit')) find('moreAudit').onclick = ({ currentTarget }) => {
+  find('audit').querySelectorAll('tr[hidden]').forEach(row => { row.hidden = false; });
+  currentTarget.parentElement.remove();
+};
+
+drawPeople();
 busy(null, async () => {
   const { values } = await api('/admin/settings');
   for (const [name, size] of Object.entries(values)) limits.elements[name].value = size ? size / MB : '';
 });
 busy(null, async () => {
   const { tools, forensic_modules } = await (await fetch(`${base}/web/admin/tools-data`)).json();
-  fill(find('modules').tBodies[0], forensic_modules.map(({ name, description }) => make('tr', {}, make('td', {}, name), make('td', {}, description))));
+  fill(find('modules').tBodies[0], forensic_modules.map(({ name, description }) => make('tr', {}, make('td', {}, make('strong', {}, name)), make('td', {}, description))));
   const here = tools.filter(({ enabled }) => enabled);
   fill(find('secondOpinions'), here.length ? here.map(({ name, version }) => make('li', {}, make('strong', {}, name), make('small', {}, version))) : make('li', { class: 'soft' }, 'None. Good ones to have: Sleuth Kit, Wireshark, ExifTool, Volatility.'));
 });

@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% from "tent.html" import tent %}
+{% block title %}Help, EviForge{% endblock %}
+{% block script %}<script type="module" src="/static/js/help.js"></script>{% endblock %}
+{% block main %}
+  <div class="page narrow">
+    <div class="head">
+      <div>
+        <h1>Help</h1>
+        <nav class="contents" aria-label="On this page">
+          <a href="#begin">How to begin</a>
+          <a href="#files">What each kind of file gives</a>
+          <a href="#levels">What the levels mean</a>
+          <a href="#times">Reading the times</a>
+          <a href="#custody">What the custody chain proves</a>
+          <a href="#people">Who may do what</a>
+          <a href="#keys">Keys</a>
+        </nav>
+      </div>
+    </div>
+    <div class="sheet padded guide">
+      <section id="begin">
+        <h2>How to begin</h2>
+        <ol class="steps">
+          <li>{{ tent(1) }}<div><h3>Open a case</h3><p>A case holds everything that belongs together. Give it a name that still says something in a year. The sample case on the first page shows how a finished one looks.</p></div></li>
+          <li>{{ tent(2) }}<div><h3>Add the evidence</h3><p>Drop the files anywhere on the page of the case. EviForge makes a copy, compares it with the original by its hashes, and puts a yellow marker with a number on it. Large disk images are quicker through the import folder of the server.</p></div></li>
+          <li>{{ tent(3) }}<div><h3>Read what was found</h3><p>Every module that knows this kind of file starts by itself. Findings are sorted by how serious they look. The black and white scale shows when things happened: click a bar to see only that time, or draw across several bars.</p></div></li>
+          <li>{{ tent(4) }}<div><h3>Judge the findings</h3><p>Confirm what holds, dismiss what does not, and write down why. The rules only point at something. The judgement is yours, and the report says so.</p></div></li>
+          <li>{{ tent(5) }}<div><h3>Hand it over</h3><p>The report is made for printing. The export is a ZIP file with the report, all results, the custody log and a list of checksums, so that somebody else can check your work.</p></div></li>
+        </ol>
+      </section>
+      <section id="files">
+        <h2>What each kind of file gives</h2>
+        <p>EviForge looks at the first bytes of a file, not at its name. It works without a connection to the internet and sends nothing anywhere.</p>
+        <table class="stack">
+          <thead><tr><th>You add</th><th>You learn</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Disk image or USB stick</strong></td><td>Which files are on it, which were deleted and can still be read, and which pretend to be something else</td></tr>
+            <tr><td><strong>Mail or mailbox</strong></td><td>Who really sent it, where its links lead and what is attached</td></tr>
+            <tr><td><strong>Browser profile</strong></td><td>Visits, searches, downloads and saved logins. Add the file History from Chrome, places.sqlite from Firefox or History.db from Safari</td></tr>
+            <tr><td><strong>Log of a Linux computer or a web server</strong></td><td>Who signed in, who tried to break in, and what was run as administrator</td></tr>
+            <tr><td><strong>Windows event log</strong></td><td>Logons, new services and accounts, cleared logs, PowerShell. These are the .evtx files</td></tr>
+            <tr><td><strong>Windows registry</strong></td><td>Programs that start by themselves, USB sticks, typed addresses and accounts. Add NTUSER.DAT, SYSTEM, SOFTWARE or SAM</td></tr>
+            <tr><td><strong>Packet capture</strong></td><td>Who talked to whom, what was looked up, sent and downloaded, and calls that repeat like a clock</td></tr>
+            <tr><td><strong>Program or shortcut</strong></td><td>What it can do, when it was built and whether it hides its code</td></tr>
+            <tr><td><strong>Office document or PDF</strong></td><td>The words in it, its author and dates, and macros or traps</td></tr>
+            <tr><td><strong>Picture</strong></td><td>The camera, the time and the place, if the picture still knows them</td></tr>
+            <tr><td><strong>Archive</strong></td><td>A list of the files inside</td></tr>
+            <tr><td><strong>Anything else</strong></td><td>Its real type, readable text, addresses and accounts in the raw data, known patterns of malware, and other files hidden in it</td></tr>
+          </tbody>
+        </table>
+        <p>A file that a module cut out of an exhibit stands under Files. You can make it an exhibit of its own, and every module looks at it too.</p>
+      </section>
+      <section id="levels">
+        <h2>What the levels mean</h2>
+        <dl>
+          <dt class="worst" data-worst="critical">Critical</dt><dd>Somebody was in, or the evidence itself changed. A guessed password that worked is critical.</dd>
+          <dt class="worst" data-worst="high">High</dt><dd>Hard to explain innocently. A program that pretends to be a document, or an event log that somebody cleared.</dd>
+          <dt class="worst" data-worst="medium">Medium</dt><dd>Unusual and worth a question. A new account, deleted files that came back, data that looks encrypted.</dd>
+          <dt class="worst" data-worst="low">Low</dt><dd>A detail that may matter later, and is often harmless.</dd>
+        </dl>
+        <p>A level is the opinion of a rule. It does not say who did something or why. And when no rule finds anything, that is no proof that nothing happened.</p>
+      </section>
+      <section id="times">
+        <h2>Reading the times</h2>
+        <p>All times are UTC, so that a log from one country fits a mail from another. An asterisk marks a time that was stored without its time zone. It may be off by some hours, so check the clock settings of the computer it came from.</p>
+        <p>A clock can also be wrong or changed on purpose. Two exhibits that tell the same time are worth more than one.</p>
+      </section>
+      <section id="custody">
+        <h2>What the custody chain proves</h2>
+        <p>Every case has a log. It says who added evidence, examined it, judged a finding, wrote a note or exported the case, and when. Every entry carries the hash of the one before it.</p>
+        <h3>It proves</h3>
+        <ul>
+          <li>that the stored copy was identical to the file at the moment it was added. Run the single module “verify” on an exhibit to compare them again.</li>
+          <li>that no entry in the middle was changed, removed or put in later. The page and the report say so when the chain is broken, and where.</li>
+        </ul>
+        <h3>It does not prove</h3>
+        <ul>
+          <li>who sat at the keyboard. The log knows accounts, not people, so nobody should share one.</li>
+          <li>where the file came from, or that it was genuine before. Write that into the note of the exhibit.</li>
+          <li>that the clock of this server was right.</li>
+          <li>that nobody replaced the log as a whole or cut off its end. Whoever controls the server could do that. Copy the hash of the last entry to a place outside of it, on paper or in a mail to a colleague, and compare it later.</li>
+        </ul>
+      </section>
+      <section id="people">
+        <h2>Who may do what</h2>
+        <dl>
+          <dt>Only read</dt><dd>Look at cases, search them and open reports</dd>
+          <dt>Work on cases</dt><dd>Also open cases, add evidence, judge findings and export</dd>
+          <dt>Do everything</dt><dd>Also delete cases, save copies of the evidence, and manage people and limits</dd>
+        </dl>
+        <p>A closed case cannot be changed by anybody until somebody opens it again.</p>
+      </section>
+      <section id="keys">
+        <h2>Keys</h2>
+        <p>The Tab key reaches everything. Arrow keys move between the markers, the tabs and the bars of the time scale. On the page of a case these keys are quicker:</p>
+        {% include "keys.html" %}
+      </section>
+    </div>
+  </div>
+{% endblock %}

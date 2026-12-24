@@ -1,45 +1,59 @@
 {% extends "base.html" %}
+{% from "tent.html" import tent %}
 {% block title %}{{ case.name }}, EviForge{% endblock %}
+{% block state %}{% if case.closed_at %} data-closed{% endif %}{% endblock %}
 {% block script %}<script type="module" src="/static/js/case.js"></script>{% endblock %}
-{% block look %}with-scene{% endblock %}
+{% block skip %}<a class="skip" href="#panel">Skip the exhibits and the time scale</a>{% endblock %}
 {% block main %}
-  <section class="scene" id="case" data-id="{{ case.id }}" aria-label="The case">
-    <div class="page">
-      <div class="head">
-        <div>
-          <h1 id="name">{{ case.name }}</h1>
-          <p class="note" id="note"></p>
+  <section class="scene" id="case" data-id="{{ case.id }}" aria-label="The evidence">
+    <div class="page head">
+      <div>
+        <h1 id="name"{% if case.name | length > 60 %} class="long"{% endif %}><bdi>{{ case.name }}</bdi></h1>
+        {% if case.note %}
+        <p class="note long" id="note" dir="auto">{{ case.note }}</p>
+        {% if case.note | length > 120 %}<button type="button" class="link" id="readAll" aria-expanded="false" aria-controls="note" hidden>Read all</button>{% endif %}
+        {% endif %}
+        {% if case.closed_at %}<p class="closed-on">Closed on {{ case.closed_at | day }}, so nothing here can be changed.{% if editor %} <button type="button" class="link" id="reopen">Open it again</button>{% endif %}</p>{% endif %}
+      </div>
+      <div class="buttons">
+        <button type="button" id="runPipelineBtn" data-edit hidden>Examine everything</button>
+        <a class="button main" href="/api/cases/{{ case.id }}/report" target="_blank">Open the report</a>
+        {% if editor %}
+        <button type="button" id="export">Export</button>
+        <button type="button" id="change">Change the case</button>
+        {% endif %}
+      </div>
+    </div>
+    <div class="ground">
+      <div class="page">
+        <div class="exhibits{% if not exhibits %} empty{% elif exhibits > 8 %} many{% endif %}" id="exhibits" aria-busy="true">
+          {% for number in range(1, exhibits + 1) %}<div class="exhibit waiting">{{ tent(number) }}</div>{% endfor %}
         </div>
-        <div class="buttons">
-          <button type="button" id="runPipelineBtn" data-edit hidden>Examine the rest</button>
-          <a class="button main" id="report" href="/api/cases/{{ case.id }}/report" target="_blank">Open the report</a>
-          <button type="button" id="export" data-edit>Export</button>
-          <button type="button" class="quiet" id="change" data-edit>Change</button>
+        <div id="underExhibits"{% if exhibits <= 8 %} hidden{% endif %}></div>
+        <div class="scale" id="scale" role="group" aria-label="Time scale" aria-busy="true"{% if not dated %} hidden{% endif %}>
+          <div class="bars"></div><div class="rule">{% for _ in range(12) %}<i></i>{% endfor %}</div><div class="dates"></div><div class="beyond"></div>
         </div>
       </div>
-      <ol class="exhibits" id="exhibits" aria-label="Exhibits" aria-busy="true"></ol>
     </div>
   </section>
-  <section class="page" aria-label="Time scale">
-    <div class="scale" id="scale" hidden></div>
-  </section>
   <div class="page bench">
-    <div class="work">
-      <div class="tabs">
-        <div role="tablist" aria-label="What to look at">
-          <button type="button" role="tab" id="tab-findings" aria-controls="panel">Findings</button>
-          <button type="button" role="tab" id="tab-timeline" aria-controls="panel">Timeline</button>
-          <button type="button" role="tab" id="tab-links" aria-controls="panel">Connections</button>
-          <button type="button" role="tab" id="tab-files" aria-controls="panel">Files</button>
-          <button type="button" role="tab" id="tab-watchlist" aria-controls="panel">Watchlist</button>
-          <button type="button" role="tab" id="tab-custody" aria-controls="panel">Custody</button>
-        </div>
-        <form role="search" id="search"><input type="search" name="q" placeholder="Search this case" aria-label="Search this case" autocomplete="off"></form>
+    <div class="tabs">
+      <div role="tablist" aria-label="What to look at">
+        {% for name, words in tabs %}
+        <button type="button" role="tab" id="tab-{{ name }}" aria-controls="panel" aria-selected="false">{{ words }}</button>
+        {% endfor %}
       </div>
+      <form role="search" id="search"><input type="search" name="q" placeholder="Search this case" aria-label="Search this case" autocomplete="off" maxlength="200"></form>
+    </div>
+    <div class="work">
       <div class="only" id="only" hidden></div>
       <div class="sheet" id="panel" role="tabpanel" tabindex="-1" aria-busy="true"></div>
     </div>
-    <aside class="card" id="card" aria-label="The chosen exhibit"></aside>
+    <aside id="card" aria-label="The whole case">
+      <details class="card" open><summary>About the whole case</summary><div aria-busy="true"></div></details>
+    </aside>
   </div>
+  <template id="tent">{{ tent("") }}</template>
+  <template id="keys">{% include "keys.html" %}</template>
   <div class="dropping" id="dropping" hidden><p>Let go to add this to the case</p></div>
 {% endblock %}

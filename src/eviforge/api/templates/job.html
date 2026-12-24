@@ -1,10 +1,17 @@
 {% extends "base.html" %}
 {% block title %}{{ job.tool_name }}, EviForge{% endblock %}
 {% block script %}<script type="module" src="/static/js/job.js"></script>{% endblock %}
+{% block state %}{% if case and case.closed_at %} data-closed{% endif %}{% endblock %}
 {% block main %}
-  <div class="page narrow" id="job" data-id="{{ job.id }}">
-    <p><a href="/web/cases/{{ job.case_id }}">Back to the case</a></p>
-    <h1>{{ job.tool_name }}</h1>
-    <div class="sheet padded" id="details" aria-busy="true"></div>
+  <div class="page narrow">
+    <div class="head">
+      <div>
+        <p><a href="/web/cases/{{ job.case_id }}{% if number %}#exhibit={{ number }}{% endif %}">Back to <bdi>{{ case.name if case else "the case" }}</bdi></a></p>
+        <h1>{{ job.tool_name }}</h1>
+        {% if file %}<p class="note"><span class="marker" role="img" aria-label="Exhibit {{ number }}">{{ number }}</span> <bdi>{{ file }}</bdi></p>{% endif %}
+      </div>
+      <div class="buttons"><button type="button" id="again" data-edit hidden>Run it again</button></div>
+    </div>
+    <div class="sheet padded" id="job" data-id="{{ job.id }}" data-case="{{ job.case_id }}" data-evidence="{{ job.evidence_id or "" }}" data-module="{{ job.tool_name }}" aria-busy="true"></div>
   </div>
 {% endblock %}
