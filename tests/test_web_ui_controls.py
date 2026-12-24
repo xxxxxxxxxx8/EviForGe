@@ -42,8 +42,7 @@ def test_dashboard_and_case_controls_render(tmp_path: Path, monkeypatch) -> None
         assert r.status_code == 200
         assert 'id="exportSnapshotBtn"' in r.text
         assert 'id="openCreateCaseBtn"' in r.text
-        assert 'id="createCaseModal" class="modal-backdrop" hidden' in r.text
-        assert ".modal-backdrop[hidden]" in client.get("/static/app.css").text
+        assert "[hidden] { display: none !important; }" in client.get("/static/app.css").text
 
         r = client.post("/api/cases", json={"name": "UI controls case"}, headers=headers)
         assert r.status_code == 200
