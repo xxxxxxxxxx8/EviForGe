@@ -1,157 +1,67 @@
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 from eviforge.config import load_settings
-from eviforge.core.db import create_session_factory
-from eviforge.core.models import Evidence
-from eviforge.modules.base import ForensicModule
+from eviforge.modules.base import FileModule, Skip, count, finding, short
+from eviforge.modules.kinds import Kind
+
+LEVELS = {"low", "medium", "high", "critical"}
 
 
-def _repo_root() -> Path:
-    # .../src/eviforge/modules/yara.py -> repo root is 3 parents up.
-    return Path(__file__).resolve().parents[3]
+def rule_folders() -> list[Path]:
+    """The rules that come with EviForge, then those of the analyst."""
+    folders = [Path(__file__).resolve().parents[1] / "rules", load_settings().data_dir / "rules"]
+    if os.getenv("EVIFORGE_YARA_RULES_DIR"):
+        folders.append(Path(os.environ["EVIFORGE_YARA_RULES_DIR"]).expanduser())
+    return [folder for folder in folders if folder.is_dir()]
 
 
-def _default_rules_dir() -> Path:
-    # Prefer Docker path, then repo path, then data_dir path.
-    candidates = [
-        Path(os.getenv("EVIFORGE_YARA_RULES_DIR", "")).expanduser(),
-        Path("/app/rules/yara"),
-        _repo_root() / "rules" / "yara",
-        load_settings().data_dir / "rules" / "yara",
-    ]
-    for c in candidates:
-        if str(c) and c.exists() and c.is_dir():
-            return c
-    return candidates[2]  # repo default
+def rule_files() -> dict[str, str]:
+    files = (file for folder in rule_folders() for file in sorted(folder.rglob("*.yar*")) if file.suffix in {".yar", ".yara"})
+    return {f"{number:03d} {file.name}": str(file) for number, file in enumerate(files)}
 
 
-def _iter_rule_files(rules_dir: Path) -> list[Path]:
-    out: list[Path] = []
-    for pat in ("*.yar", "*.yara"):
-        out.extend(sorted(rules_dir.glob(pat)))
-    return out
+def readable(data: bytes) -> str:
+    text = data[::2] if data[1::2].count(0) * 2 >= len(data) - 1 else data
+    return short("".join(chr(byte) if 32 <= byte < 127 else "." for byte in text[:160]))
 
 
-class YaraModule(ForensicModule):
-    @property
-    def name(self) -> str:
-        return "yara"
+class YaraModule(FileModule):
+    name = "yara"
+    description = "Known patterns of malware, web shells and ransom notes"
 
-    @property
-    def description(self) -> str:
-        return "Scan evidence with YARA rules (optional integration; local rules only)."
+    def fits(self, kind: Kind) -> bool:
+        return kind.family != "empty"
 
-    def run(self, case_id: str, evidence_id: str | None, **kwargs) -> Dict[str, Any]:
-        if not evidence_id:
-            raise ValueError("Missing evidence_id")
-
-        settings = load_settings()
-        SessionLocal = create_session_factory(settings.database_url)
-
-        with SessionLocal() as session:
-            ev = session.get(Evidence, evidence_id)
-            if not ev:
-                raise ValueError(f"Evidence {evidence_id} not found")
-            file_path = settings.vault_dir / ev.path
-
-        if not file_path.exists():
-            raise FileNotFoundError(f"Evidence file not found at {file_path}")
-
-        rules_dir = _default_rules_dir()
-        rule_files = _iter_rule_files(rules_dir)
-        if not rule_files:
-            return {
-                "status": "skipped",
-                "reason": "No YARA rules found",
-                "rules_dir": str(rules_dir),
-                "how_to_enable": "Place .yar/.yara rules in the rules directory or set EVIFORGE_YARA_RULES_DIR.",
-            }
-
+    def look(self, path: Path, out: Path, timeout: int = 120, **options) -> dict[str, Any]:
         try:
-            import yara  # type: ignore
-        except Exception:
-            return {
-                "status": "skipped",
-                "reason": "yara-python not installed (integration not enabled)",
-                "rules_dir": str(rules_dir),
-                "how_to_enable": "Install yara-python in the worker environment (or run the docker worker image).",
-            }
-
-        # Compile rules
-        filepaths = {p.name: str(p) for p in rule_files}
-        try:
-            rules = yara.compile(filepaths=filepaths)
-        except Exception as e:
-            return {
-                "status": "failed",
-                "error": f"Failed to compile YARA rules: {e}",
-                "rules_dir": str(rules_dir),
-            }
-
-        max_files = int(kwargs.get("max_files", 2000))
-        max_file_size_mb = int(kwargs.get("max_file_size_mb", 200))
-        max_file_size = max_file_size_mb * 1024 * 1024
-
-        targets: list[Path] = []
-        if file_path.is_file():
-            targets = [file_path]
-        else:
-            for p in sorted(file_path.rglob("*")):
-                if not p.is_file():
-                    continue
-                targets.append(p)
-                if len(targets) >= max_files:
-                    break
-
-        matches_out: list[dict[str, Any]] = []
-        skipped_large = 0
-        for p in targets:
+            import yara
+        except ImportError:
+            raise Skip("YARA is not available here. Install it with: pip install yara-python") from None
+        files = rule_files()
+        if not files:
+            raise Skip("There are no rules")
+        broken, working = [], {}
+        for name, file in files.items():
             try:
-                if p.stat().st_size > max_file_size:
-                    skipped_large += 1
-                    continue
-            except Exception:
-                continue
-            try:
-                matches = rules.match(str(p))
-            except Exception:
-                continue
-            for m in matches:
-                matches_out.append(
-                    {
-                        "target": str(p.relative_to(settings.vault_dir)),
-                        "rule": m.rule,
-                        "tags": list(m.tags),
-                        "meta": dict(m.meta),
-                        "strings_sample": [(s[0], s[1], str(s[2])) for s in (m.strings or [])[:10]],
-                    }
-                )
-
-        case_vault = settings.vault_dir / case_id
-        artifact_dir = case_vault / "artifacts" / "yara"
-        artifact_dir.mkdir(parents=True, exist_ok=True)
-        output_file = artifact_dir / f"{evidence_id}.json"
-
-        payload = {
-            "schema_version": 1,
-            "status": "success",
-            "evidence_id": evidence_id,
-            "rules_dir": str(rules_dir),
-            "rule_files": [p.name for p in rule_files],
-            "yara_version": getattr(yara, "__version__", None),
-            "targets_scanned": len(targets) - skipped_large,
-            "targets_skipped_large": skipped_large,
-            "matches": matches_out,
-        }
-
-        output_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        return {
-            "status": "success",
-            "matches_count": len(matches_out),
-            "output_file": str(output_file),
-        }
+                yara.compile(filepath=file)
+                working[name] = file
+            except yara.Error as error:
+                broken.append({"file": Path(file).name, "error": str(error)})
+        rules = yara.compile(filepaths=working)
+        matches, findings = [], []
+        for match in rules.match(str(path), timeout=int(timeout)):
+            places = [{"name": text.identifier, "at": spot.offset, "text": readable(spot.matched_data)} for text in match.strings for spot in text.instances[:5]][:20]
+            meta = {key: str(value) for key, value in match.meta.items()}
+            matches.append({"rule": match.rule, "file": match.namespace[4:], "tags": list(match.tags), "meta": meta, "places": places})
+            best = max(places, key=lambda place: len(place["text"]), default=None)
+            severity = meta.get("severity", "medium").lower()
+            why = meta.get("why") or meta.get("description") or f"The rule {match.rule} matches."
+            findings.append(finding(
+                f"{path.name}: {meta.get('title', match.rule.replace('_', ' '))}", severity if severity in LEVELS else "medium",
+                why + (f" Found: {best['text']}" if best else ""), where=f"byte {best['at']:,}" if best else None))
+        return {"summary": f"{count(len(matches), 'rule')} of {sum(1 for _ in rules)} matched" if matches else f"None of {sum(1 for _ in rules)} rules matched",
+                "matches_count": len(matches), "matches": matches, "broken_rules": broken, "yara_version": yara.__version__, "findings": findings}

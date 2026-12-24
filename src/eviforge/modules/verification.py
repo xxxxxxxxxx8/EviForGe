@@ -1,72 +1,33 @@
 from __future__ import annotations
 
-import hashlib
-import json
-from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 from eviforge.config import load_settings
 from eviforge.core.db import create_session_factory
+from eviforge.core.ingest import calculate_hashes
 from eviforge.core.models import Evidence
-from eviforge.modules.base import ForensicModule
+from eviforge.modules.base import ForensicModule, evidence_file, finding, write_result
 
 
 class VerifyModule(ForensicModule):
-    @property
-    def name(self) -> str:
-        return "verify"
+    name = "verify"
+    description = "Proof that the stored copy still matches its hashes"
 
-    @property
-    def description(self) -> str:
-        return "Verify evidence integrity against stored hashes (MD5 + SHA-256)."
-
-    def run(self, case_id: str, evidence_id: str | None, **kwargs) -> Dict[str, Any]:
+    def run(self, case_id: str, evidence_id: str | None, **options) -> dict[str, Any]:
         if not evidence_id:
-            raise ValueError("Missing evidence_id")
-
-        settings = load_settings()
-        SessionLocal = create_session_factory(settings.database_url)
-
-        with SessionLocal() as session:
-            ev = session.get(Evidence, evidence_id)
-            if not ev:
-                raise ValueError(f"Evidence {evidence_id} not found")
-            file_path = settings.vault_dir / ev.path
-            stored_sha256 = ev.sha256
-            stored_md5 = ev.md5
-
-        if not file_path.exists():
-            raise FileNotFoundError(f"Evidence file not found at {file_path}")
-
-        # Re-hash
-        h_sha256 = hashlib.sha256()
-        h_md5 = hashlib.md5()
-        with file_path.open("rb") as f:
-            while True:
-                chunk = f.read(1024 * 1024)
-                if not chunk:
-                    break
-                h_sha256.update(chunk)
-                h_md5.update(chunk)
-
-        current_sha256 = h_sha256.hexdigest()
-        current_md5 = h_md5.hexdigest()
-
-        ok = (stored_sha256 == current_sha256) and (stored_md5 == current_md5)
-        result = {
-            "schema_version": 1,
-            "status": "success",
-            "evidence_id": evidence_id,
-            "integrity_ok": ok,
-            "stored": {"sha256": stored_sha256, "md5": stored_md5},
-            "current": {"sha256": current_sha256, "md5": current_md5},
-        }
-
-        case_vault = settings.vault_dir / case_id
-        artifact_dir = case_vault / "artifacts" / "verification"
-        artifact_dir.mkdir(parents=True, exist_ok=True)
-        output_file = artifact_dir / f"{evidence_id}.json"
-        output_file.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-        return {"status": "success", "integrity_ok": ok, "output_file": str(output_file)}
-
+            raise ValueError("Pick a piece of evidence first")
+        path, case = evidence_file(evidence_id)
+        with create_session_factory(load_settings().database_url)() as session:
+            evidence = session.get(Evidence, evidence_id)
+            stored = {"md5": evidence.md5, "sha256": evidence.sha256}
+        md5, sha256 = calculate_hashes(path)
+        current = {"md5": md5, "sha256": sha256}
+        same = current == stored
+        findings = [] if same else [finding(
+            f"{path.name} is not the file that was added", "critical",
+            "The stored copy changed after it was hashed. Do not rely on any result for it until you know why.", where=path.name)]
+        summary = "The copy matches its hashes" if same else "The copy does NOT match its hashes"
+        result = case / "artifacts" / "verification" / f"{evidence_id}.json"
+        write_result(result, {"module": self.name, "evidence_id": evidence_id, "file": path.name, "summary": summary,
+                              "integrity_ok": same, "stored": stored, "current": current, "findings": findings})
+        return {"status": "success", "summary": summary, "integrity_ok": same, "findings": findings, "output_file": str(result)}

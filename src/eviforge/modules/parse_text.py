@@ -1,77 +1,112 @@
 from __future__ import annotations
 
-import requests
-import json
+import os
+import re
+from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
-from eviforge.core.db import create_session_factory
-from eviforge.core.models import Evidence
-from eviforge.config import load_settings
-from eviforge.modules.base import ForensicModule
+from eviforge.modules.base import FileModule, Skip, count
+from eviforge.modules.kinds import Kind, decode, recognise
+from eviforge.modules.office import text_of
+from eviforge.modules.strings import find_strings
+
+LIMIT = 2_000_000
+RTF_SKIP = re.compile(r"\{\\\*?\\?(fonttbl|colortbl|stylesheet|info|pict|object|themedata|datastore|latentstyles|listtable|generator|rsidtbl)[^{}]*(\{[^{}]*(\{[^{}]*\}[^{}]*)*\}[^{}]*)*\}")
 
 
-class ParseTextModule(ForensicModule):
-    @property
-    def name(self) -> str:
-        return "parse_text"
+class Page(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.text, self.quiet = [], 0
 
-    @property
-    def description(self) -> str:
-        return "Extract text and metadata using Apache Tika"
+    def handle_starttag(self, tag, attributes):
+        self.quiet += tag in {"script", "style"}
+        if tag in {"p", "br", "div", "li", "tr", "h1", "h2", "h3"}:
+            self.text.append("\n")
 
-    def run(self, case_id: str, evidence_id: str, **kwargs) -> Dict[str, Any]:
-        settings = load_settings()
-        SessionLocal = create_session_factory(settings.database_url)
-        
-        # 1. Get Evidence Path
-        with SessionLocal() as session:
-            ev = session.get(Evidence, evidence_id)
-            if not ev:
-                raise ValueError(f"Evidence {evidence_id} not found")
-            
-            # Construct absolute path to evidence file in vault
-            # stored path is relative to vault_dir
-            file_path = settings.vault_dir / ev.path
-            
-        if not file_path.exists():
-             raise FileNotFoundError(f"Evidence file not found at {file_path}")
+    def handle_endtag(self, tag):
+        self.quiet -= tag in {"script", "style"} and self.quiet > 0
 
-        # 2. Send to Tika
-        # Tika container is reachable at 'tika' hostname inside docker network
-        # or localhost if running with port mapping on host.
-        # Ideally use env var for TIKA_URL
-        tika_url = "http://tika:9998/tika" # Default internal docker DNS
-        
-        # We need both text and metadata.
-        # Tika /rmeta endpoint gives recursive metadata + content (as XHTML or text)
-        tika_rmeta = "http://tika:9998/rmeta/text" 
+    def handle_data(self, data):
+        if not self.quiet:
+            self.text.append(data)
 
+
+def from_html(source: str) -> str:
+    page = Page()
+    page.feed(source)
+    return re.sub(r"\n\s*\n\s*", "\n\n", "".join(page.text)).strip()
+
+
+def from_rtf(source: str) -> str:
+    source = RTF_SKIP.sub("", source)
+    source = re.sub(r"\\'([0-9a-fA-F]{2})", lambda match: bytes.fromhex(match[1]).decode("cp1252", "replace"), source)
+    source = re.sub(r"\\u(-?\d+) ?\??", lambda match: chr(int(match[1]) % 65536), source)
+    source = re.sub(r"\\(par|line|row)\b ?", "\n", source)
+    source = re.sub(r"\\[a-zA-Z]+-?\d* ?|[{}]", "", source)
+    return re.sub(r"\n{3,}", "\n\n", source).strip()
+
+
+def from_pdf(path: Path) -> str:
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        raise Skip("The reader for PDF files is missing. Install it with: pip install pypdf") from None
+    reader, pages, size = PdfReader(str(path), strict=False), [], 0
+    if reader.is_encrypted and not reader.decrypt(""):
+        raise Skip("The PDF is locked with a password")
+    for page in reader.pages:
         try:
-            with open(file_path, "rb") as f:
-                response = requests.put(
-                    tika_rmeta, 
-                    data=f, 
-                    headers={"Accept": "application/json"},
-                    timeout=30,
-                )
-                response.raise_for_status()
-                tika_data = response.json()
-        except Exception as e:
-            return {"error": str(e), "status": "failed"}
+            pages.append(page.extract_text() or "")
+        except Exception:
+            pages.append("")
+        size += len(pages[-1])
+        if size > LIMIT:
+            break
+    return "\n\n".join(pages)
 
-        # 3. Save Artifacts
-        # artifacts/parse_text/<evidence_id>.json
-        case_vault = settings.vault_dir / case_id
-        artifact_dir = case_vault / "artifacts" / "parse_text"
-        artifact_dir.mkdir(parents=True, exist_ok=True)
-        
-        output_file = artifact_dir / f"{evidence_id}.json"
-        with open(output_file, "w", encoding="utf-8") as f:
-            json.dump(tika_data, f, indent=2)
 
-        return {
-            "status": "success", 
-            "output_file": str(output_file),
-            "parsed_objects": len(tika_data)
-        }
+def from_tika(path: Path) -> str:
+    """Apache Tika reads a thousand more formats. It is asked only when EVIFORGE_TIKA_URL names one."""
+    server = os.getenv("EVIFORGE_TIKA_URL", "").rstrip("/")
+    if not server:
+        return ""
+    import requests
+
+    with path.open("rb") as file:
+        answer = requests.put(f"{server}/tika", data=file, headers={"Accept": "text/plain"}, timeout=120)
+    answer.raise_for_status()
+    return answer.text
+
+
+class ParseTextModule(FileModule):
+    name = "parse_text"
+    description = "The words in a document, a PDF or a web page, ready to search"
+
+    def fits(self, kind: Kind) -> bool:
+        return kind.family in {"office", "pdf", "text", "script"}
+
+    def look(self, path: Path, out: Path, **options) -> dict[str, Any]:
+        kind, text = recognise(path), ""
+        if kind.family == "pdf":
+            text = from_pdf(path)
+        elif kind.name == "Old Office document":
+            text = from_tika(path) or "\n".join(piece for _, piece, _ in find_strings(path, 8))
+        elif kind.family == "office":
+            text = text_of(path)
+        elif kind.family in {"text", "script", "log", "mail"}:
+            with path.open("rb") as file:
+                text = decode(file.read(LIMIT * 4)) or ""
+            if kind.name == "Web page":
+                text = from_html(text)
+            elif kind.name == "RTF document":
+                text = from_rtf(text)
+        if not text.strip():
+            text = from_tika(path)
+        if not text.strip():
+            raise Skip("No text in this file" if kind.family in {"pdf", "office"} else f"Not a document: {kind.name}")
+        words = len(re.findall(r"\w+", text))
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "text.txt").write_text(text[:LIMIT], encoding="utf-8", errors="replace")
+        return {"summary": f"{count(words, 'word')} of text", "words": words, "cut_off": len(text) > LIMIT, "text": text[:200_000], "saved_as": f"{out.name}/text.txt"}
