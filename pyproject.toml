@@ -1,56 +1,74 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "eviforge"
-version = "0.1.0"
-description = "Offline-first digital forensics platform (local-first, defensible)"
+description = "A forensics workspace that stays on your own machine. Add evidence, get findings, a timeline and a report."
 readme = "README.md"
 requires-python = ">=3.11"
+dynamic = ["version"]
+authors = [{ name = "xxxxxxxxxx8" }]
+keywords = ["forensics", "dfir", "incident response", "chain of custody", "timeline", "pcap", "evtx", "registry", "yara"]
+classifiers = [
+	"Environment :: Web Environment",
+	"Intended Audience :: Information Technology",
+	"Operating System :: POSIX :: Linux",
+	"Programming Language :: Python :: 3",
+	"Programming Language :: Python :: 3.11",
+	"Programming Language :: Python :: 3.12",
+	"Programming Language :: Python :: 3.13",
+	"Programming Language :: Python :: 3.14",
+	"Topic :: Security",
+]
 dependencies = [
 	"fastapi>=0.115",
-	"uvicorn[standard]>=0.30",
+	"uvicorn>=0.30",
 	"pydantic>=2.8",
+	"python-multipart>=0.0.18",
+	"Jinja2>=3.1",
+	"SQLAlchemy>=2.0.30",
+	"python-jose>=3.4",
+	"passlib>=1.7.4",
 	"typer>=0.12",
 	"rich>=13.7",
-	"SQLAlchemy>=2.0",
-	"Jinja2>=3.1",
+	"requests>=2.31",
 	"redis>=5.0",
 	"rq>=1.16",
-	"requests>=2.31",
-	"python-jose[cryptography]",
-	"passlib>=1.7.4",
-    "python-multipart",
-	"python-evtx>=0.6.1",
+	# What reads the evidence. evtx is fast but comes ready-made only for these machines, python-evtx works everywhere.
+	"evtx>=0.8.9; platform_machine in 'x86_64 AMD64 aarch64 arm64'",
+	"python-evtx>=0.8",
 	"python-registry>=1.3.1",
-	"yara-python>=4.3.1",
-	"pyshark>=0.6",
-	"scapy>=2.6",
-	"pandas>=2.2",
-	"volatility3>=2.10",
+	"pefile>=2023.2.7",
+	"olefile>=0.47",
+	"pypdf[crypto]>=5.0",
+	"ExifRead>=3.0",
+	"yara-python>=4.5",
 ]
 
 [project.optional-dependencies]
-html = ["Jinja2>=3.1"]
+desktop = ["PySide6-Essentials>=6.7"]
 postgres = ["psycopg[binary]>=3.2"]
-dev = ["pytest>=8.0"]
-test = ["pytest>=8.0", "httpx>=0.27"]
-desktop = ["PySide6>=6.7"]
+test = ["pytest>=8.0", "pytest-xdist>=3.6", "httpx>=0.27"]
 
 [project.scripts]
 eviforge = "eviforge.cli:main"
 eviforge-desktop = "eviforge.desktop:main"
 dfir = "dfirlab.cli:main"
 
-[tool.setuptools]
-package-dir = {"" = "src"}
+[project.urls]
+Demo = "https://xxxxxxxxxx8.github.io/EviForGe/"
+Source = "https://github.com/xxxxxxxxxx8/EviForGe"
+Changes = "https://github.com/xxxxxxxxxx8/EviForGe/blob/main/CHANGELOG.md"
+
+[tool.setuptools.dynamic]
+version = { attr = "eviforge.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-eviforge = ["api/static/**/*", "api/templates/**/*", "ui/themes/*"]
+eviforge = ["api/static/**", "api/templates/*", "modules/*.html", "rules/*", "ui/themes/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

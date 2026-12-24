@@ -7,24 +7,28 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 *.egg-info/
+build/
+dist/
 .DS_Store
 .vercel/
 
-# Evidence / case data (do not commit)
+# Evidence and cases never belong in a repository
+.eviforge/
 cases/
-demo_evidence/
-demo.img
 vault/
 import/
-
-# Local artifacts
-artifacts/
-*.log
+demo_evidence/
+demo.img
+demo_env/
+test_env/
 *.sqlite
 *.db
-.eviforge/
+*.log
+
+# What the modules and crashes leave behind
+artifacts/
 /core
 /core.*
 
-# Browser version
+# The browser version, made by web/build.sh
 site/

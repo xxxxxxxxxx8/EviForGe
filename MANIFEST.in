@@ -1,0 +1,6 @@
+include *.md
+graft docs
+graft scripts
+graft tests
+graft web
+global-exclude __pycache__ *.py[co]
