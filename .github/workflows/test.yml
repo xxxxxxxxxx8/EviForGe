@@ -1,30 +1,99 @@
-name: CI
+name: Tests
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  tests:
+    name: Python ${{ matrix.python }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.14"]
     steps:
-    - uses: actions/checkout@v4
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -e ".[test]"
-    - name: Run Tests
-      run: |
-        python -m pytest -q
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install
+        run: python -m pip install ".[test]"
+      - name: Test
+        run: python -m pytest -n auto
 
-  docker-build:
+  wheel:
+    name: Wheel
     runs-on: ubuntu-latest
-    needs: test
+    timeout-minutes: 20
+    env:
+      EVIFORGE_ADMIN_USERNAME: sam
+      EVIFORGE_ADMIN_PASSWORD: only-for-this-run
     steps:
-    - uses: actions/checkout@v4
-    - name: Build Docker images
-      run: |
-        docker build -f docker/api.Dockerfile -t eviforge-api:ci .
-        docker build -f docker/worker.Dockerfile -t eviforge-worker:ci .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Build the wheel and the source archive
+        run: |
+          python -m pip install build
+          python -m build
+      - name: Look for files that did not get into the wheel
+        run: |
+          comm -23 <(git ls-files src | cut -d/ -f2- | sort) <(unzip -Z1 dist/*.whl | sort) | tee missing.txt
+          test ! -s missing.txt
+      - name: Install the wheel and open the sample case
+        run: |
+          python -m venv "$RUNNER_TEMP/clean"
+          "$RUNNER_TEMP/clean/bin/pip" install dist/*.whl
+          mkdir "$RUNNER_TEMP/empty"
+          cd "$RUNNER_TEMP/empty"
+          "$RUNNER_TEMP/clean/bin/eviforge" doctor
+          "$RUNNER_TEMP/clean/bin/eviforge" api --port 8000 > server.log 2>&1 &
+          python "$GITHUB_WORKSPACE/.github/sample_case.py" http://127.0.0.1:8000 "$EVIFORGE_ADMIN_USERNAME" "$EVIFORGE_ADMIN_PASSWORD" || { cat server.log; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+
+  containers:
+    name: Containers
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      EVIFORGE_ADMIN_USERNAME: sam
+      EVIFORGE_ADMIN_PASSWORD: only-for-this-run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker compose build
+      - name: Open the sample case in the setup for one person
+        run: |
+          printf '%s\n' "EVIFORGE_ADMIN_USERNAME=$EVIFORGE_ADMIN_USERNAME" "EVIFORGE_ADMIN_PASSWORD=$EVIFORGE_ADMIN_PASSWORD" DOMAIN_NAME=localhost > .env
+          docker compose up --detach --wait
+          python3 .github/sample_case.py http://127.0.0.1:8000 "$EVIFORGE_ADMIN_USERNAME" "$EVIFORGE_ADMIN_PASSWORD"
+          docker compose down --volumes
+      - name: Open the sample case in the setup for a team
+        run: |
+          docker compose -f docker-compose.prod.yml up --detach --wait
+          python3 .github/sample_case.py https://localhost "$EVIFORGE_ADMIN_USERNAME" "$EVIFORGE_ADMIN_PASSWORD"
+      - name: Show what the containers said
+        if: failure()
+        run: |
+          docker compose logs
+          docker compose -f docker-compose.prod.yml logs

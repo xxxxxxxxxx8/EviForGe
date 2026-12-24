@@ -1,0 +1,30 @@
+name: Something does not work
+description: What you did, what you expected, and what happened instead
+body:
+  - type: markdown
+    attributes:
+      value: Please never attach real evidence, not even a small piece of it. An invented file or the sample case is enough.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: The steps, what you expected and what you saw. The exact words of an error help most.
+    validations:
+      required: true
+  - type: dropdown
+    id: how
+    attributes:
+      label: How do you run EviForge?
+      options:
+        - Installed with uv or pip
+        - Docker
+        - Desktop app
+        - Demo in the browser
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What does "eviforge doctor" say?
+      description: It names your Python, the packages and the data folder. Remove what you do not want to show. The demo has no doctor, so the name of your browser is enough.
+      render: text

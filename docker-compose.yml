@@ -1,4 +1,6 @@
 # EviForge for one person. Run "docker compose up" and open the address that it prints.
+name: eviforge
+
 services:
   eviforge:
     image: ghcr.io/xxxxxxxxxx8/eviforge:1
