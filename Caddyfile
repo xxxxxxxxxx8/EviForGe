@@ -1,38 +1,6 @@
-{
-    email admin@example.com
-}
-
-:80, {$DOMAIN_NAME:localhost} {
-    # 1. API (FastAPI docs at /api/docs)
-    handle /api* {
-        reverse_proxy api:8000
-    }
-
-    # 2. Documentation Site
-    handle_path /docs* {
-        root * /site
-        file_server
-    }
-
-    # 3. Web UI (Dashboard)
-    handle /web* {
-        reverse_proxy api:8000
-    }
-
-    # Static files (UI assets)
-    handle /static* {
-         reverse_proxy api:8000
-    }
-
-    # Default Redirect to Dashboard
-    handle / {
-        redir /web 302
-    }
-
-    header {
-        Strict-Transport-Security "max-age=31536000; includeSubDomains"
-        X-Content-Type-Options "nosniff"
-        X-Frame-Options "DENY"
-        Referrer-Policy "strict-origin-when-cross-origin"
-    }
+# Caddy gets a certificate for the name, renews it, and sends http to https by itself.
+{$DOMAIN_NAME:localhost} {
+	encode
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy server:8000
 }

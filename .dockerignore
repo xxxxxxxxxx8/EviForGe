@@ -1,0 +1,7 @@
+# Only what the image needs. Cases and evidence next to the source must never reach a builder.
+*
+!pyproject.toml
+!README.md
+!src
+**/__pycache__
+**/*.egg-info

@@ -1,114 +1,111 @@
+# EviForge for a team, on a server of your own: HTTPS, and a worker that opens the evidence away from the internet.
+# Put DOMAIN_NAME into .env, then: docker compose -f docker-compose.prod.yml up -d
+name: eviforge
+
+x-eviforge: &eviforge
+  image: ghcr.io/xxxxxxxxxx8/eviforge:1
+  build:
+    context: .
+    dockerfile: docker/api.Dockerfile
+  env_file:
+    - path: .env
+      required: false
+  environment: &settings
+    EVIFORGE_DATA_DIR: /data
+    EVIFORGE_BIND_HOST: 0.0.0.0
+    EVIFORGE_BIND_PORT: 8000
+    EVIFORGE_REDIS_URL: redis://redis:6379/0
+    EVIFORGE_JOB_EXECUTION: queue
+    EVIFORGE_COOKIE_SECURE: 1
+    # Only Caddy can reach the server, so what it says about the visitor is true.
+    EVIFORGE_TRUST_PROXY: 1
+    FORWARDED_ALLOW_IPS: "*"
+  volumes:
+    - eviforge:/data
+    - ${IMPORT_FOLDER:-./import}:/import:ro
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+  depends_on:
+    redis:
+      condition: service_healthy
+
 services:
   caddy:
-    image: caddy:2
-    restart: always
+    image: caddy:2-alpine
+    environment:
+      DOMAIN_NAME: ${DOMAIN_NAME:?Write the name of your server into .env, for example DOMAIN_NAME=cases.example.org}
     ports:
       - "80:80"
       - "443:443"
-    environment:
-      DOMAIN_NAME: ${DOMAIN_NAME:-localhost}
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile
-      - ./site:/site
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    networks:
+      - internet
+      - web
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
     depends_on:
-      - api
+      server:
+        condition: service_healthy
 
-  api:
-    image: ghcr.io/forenscope/api:latest
-    build:
-      context: .
-      dockerfile: docker/api.Dockerfile
-    restart: always
-    environment:
-      EVIFORGE_ADMIN_USERNAME: ${EVIFORGE_ADMIN_USERNAME:-admin}
-      EVIFORGE_ADMIN_PASSWORD: ${EVIFORGE_ADMIN_PASSWORD:?Set EVIFORGE_ADMIN_PASSWORD in .env}
-      EVIFORGE_SECRET_KEY: ${EVIFORGE_SECRET_KEY:?Set EVIFORGE_SECRET_KEY in .env}
-      EVIFORGE_DATABASE_URL: ${EVIFORGE_DATABASE_URL:?Set EVIFORGE_DATABASE_URL in .env}
-      EVIFORGE_REDIS_URL: ${EVIFORGE_REDIS_URL:-redis://redis:6379/0}
-      EVIFORGE_DATA_DIR: /data/misc
-      EVIFORGE_VAULT_DIR: /data/cases
-      EVIFORGE_BIND_HOST: 0.0.0.0
-      EVIFORGE_BIND_PORT: "8000"
-      EVIFORGE_COOKIE_SECURE: "1"
-      EVIFORGE_COOKIE_SAMESITE: "lax"
-      EVIFORGE_TRUST_PROXY: "1"
-    volumes:
-      - evidence_data:/data/cases
-      - ./import:/import:ro
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+  server:
+    <<: *eviforge
+    networks:
+      - web
+      - jobs
+
+  worker:
+    <<: *eviforge
+    command: ["python", "-m", "eviforge.worker"]
+    networks:
+      - jobs
     healthcheck:
-      test: ["CMD", "python", "-c", "import requests,sys; sys.exit(0 if requests.get('http://127.0.0.1:8000/api/health',timeout=2).status_code==200 else 1)"]
-      interval: 10s
+      test: ["CMD", "python", "-c", "import os, redis; redis.Redis.from_url(os.environ['EVIFORGE_REDIS_URL'], socket_timeout=4).ping()"]
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "60", "1", "--loglevel", "warning"]
+    volumes:
+      - redis:/data
+    networks:
+      - jobs
+    user: redis
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
       timeout: 3s
       retries: 10
 
-  worker:
-    image: ghcr.io/forenscope/worker:latest
-    build:
-      context: .
-      dockerfile: docker/worker.Dockerfile
-    restart: always
-    environment:
-      EVIFORGE_ADMIN_USERNAME: ${EVIFORGE_ADMIN_USERNAME:-admin}
-      EVIFORGE_ADMIN_PASSWORD: ${EVIFORGE_ADMIN_PASSWORD:?Set EVIFORGE_ADMIN_PASSWORD in .env}
-      EVIFORGE_SECRET_KEY: ${EVIFORGE_SECRET_KEY:?Set EVIFORGE_SECRET_KEY in .env}
-      EVIFORGE_DATABASE_URL: ${EVIFORGE_DATABASE_URL:?Set EVIFORGE_DATABASE_URL in .env}
-      EVIFORGE_REDIS_URL: ${EVIFORGE_REDIS_URL:-redis://redis:6379/0}
-      EVIFORGE_DATA_DIR: /data/misc
-      EVIFORGE_VAULT_DIR: /data/cases
-    volumes:
-      - evidence_data:/data/cases
-      - ./import:/import:ro
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "python", "-c", "import sys; from eviforge.config import load_settings; from sqlalchemy import text; from redis import Redis; from eviforge.core.db import create_session_factory; s=load_settings(); Redis.from_url(s.redis_url).ping(); SessionLocal=create_session_factory(s.database_url); ses=SessionLocal(); ses.execute(text('SELECT 1')); ses.close(); sys.exit(0)"]
-      interval: 30s
-      timeout: 5s
-      retries: 5
-
-  db:
-    image: postgres:16
-    restart: always
-    environment:
-      POSTGRES_DB: eviforge
-      POSTGRES_USER: eviforge
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-    volumes:
-      - db_data:/var/lib/postgresql/data
-    healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U eviforge -d eviforge" ]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-  redis:
-    image: redis:7
-    restart: always
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: [ "CMD", "redis-cli", "ping" ]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-  tika:
-    image: apache/tika:latest
-    restart: always
+# Only Caddy has a way out. Whoever breaks into the worker with a crafted file finds no internet there.
+networks:
+  internet:
+  web:
+    internal: true
+  jobs:
+    internal: true
 
 volumes:
-  db_data:
-  redis_data:
-  evidence_data:
+  eviforge:
+  redis:
   caddy_data:
   caddy_config:
