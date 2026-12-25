@@ -30,6 +30,7 @@
       {% if user %}<span class="user" title="{{ user.username }}">{{ user.username }}</span>{% if user.role == "viewer" %}<span class="user">may only read</span>{% endif %}<button type="button" class="quiet" id="signOut">Sign out</button>{% endif %}
     </div>
   </header>
+  <noscript><p class="page wrong">EviForge needs JavaScript. Allow it for this address and load the page again.</p></noscript>
   <main id="main" tabindex="-1">
 {% block main %}{% endblock %}
   </main>

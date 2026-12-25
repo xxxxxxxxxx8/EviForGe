@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+import eviforge.api
 from eviforge.api.main import create_app
 from eviforge.config import ACK_TEXT
 
@@ -100,3 +101,13 @@ def test_pages_run_under_their_own_content_policy(client: TestClient) -> None:
         assert not re.search(r"<script(?![^>]*\ssrc=)", page), address
         assert not re.search(r"\sstyle=|\son\w+=\"", page), address
         assert "<img src=x" not in page, address
+
+
+def test_a_password_never_goes_into_the_address(client: TestClient) -> None:
+    """A browser sends a form by itself when the script of the page is late or missing."""
+    folder = Path(eviforge.api.__file__).parent
+    forms = [form for file in (folder / "templates").glob("*.html") if 'type="password"' in (text := file.read_text(encoding="utf-8")) for form in re.findall("<form[^>]*>", text)]
+    assert len(forms) == 2 and all(' method="post"' in form for form in forms)
+    head = client.get("/web/login").text.split("<body")[0]
+    assert '<script src="/static/js/theme.js"></script>' in head
+    assert "addEventListener('submit'" in client.get("/static/js/theme.js").text
