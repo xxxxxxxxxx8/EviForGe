@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 from fastapi import Request
@@ -8,6 +9,15 @@ from sqlalchemy.orm import Session
 
 from eviforge.core.db import utcnow
 from eviforge.core.models import AuditLog, User
+
+
+def client_ip(request: Request) -> str | None:
+    """Who sent this. Behind a proxy that is the last address in X-Forwarded-For: the proxy wrote it, and the ones before it are whatever the client wanted to say."""
+    if os.getenv("EVIFORGE_TRUST_PROXY", "0") == "1":
+        last = ",".join(request.headers.getlist("x-forwarded-for")).rpartition(",")[2].strip() or request.headers.get("x-real-ip", "").strip()
+        if last:
+            return last[:64]
+    return request.client.host if request.client else None
 
 
 def write_audit_log(
@@ -25,8 +35,8 @@ def write_audit_log(
     ip = None
     user_agent = None
     if request is not None:
-        ip = request.client.host if request.client else None
-        user_agent = request.headers.get("user-agent")
+        ip = client_ip(request)
+        user_agent = request.headers.get("user-agent", "")[:300] or None
 
     row = AuditLog(
         ts=utcnow(),
