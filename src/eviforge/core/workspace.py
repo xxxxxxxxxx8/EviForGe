@@ -142,8 +142,16 @@ class Workspace:
             self.note_down(db, "case.create", case_id=row.id, custody=True, name=row.name)
             return self._case(row)
 
+    @staticmethod
+    def _must_be_open(db: Session, case_id: str) -> None:
+        row = db.get(Case, case_id)
+        if row and row.closed_at:
+            raise Problem(f"The case “{row.name}” is closed. Open it again on its page before you change something in it")
+
     def change_case(self, case_id: str, *, name: str | None = None, note: str | None = None, closed: bool | None = None) -> dict[str, Any]:
         with self.session() as db:
+            if closed is not False:
+                self._must_be_open(db, case_id)
             row, told = db.get(Case, case_id), {}
             if name is not None and " ".join(name.split()):
                 row.name = told["name"] = " ".join(name.split())[:200]
@@ -190,6 +198,7 @@ class Workspace:
         if size > free:
             raise Problem(f"{source} does not fit. It has {size:,} bytes, and {self.settings.vault_dir} has room for {free:,}")
         with self.session() as db:
+            self._must_be_open(db, case_id)
             try:
                 row = ingest_file(db, self.settings, case_id, source, user=self.user, filename=storable(name or source.name), origin=origin)
                 row.note = (note or "").strip() or None
@@ -203,6 +212,7 @@ class Workspace:
 
     def note_on_exhibit(self, case_id: str, evidence_id: str, note: str) -> None:
         with self.session() as db:
+            self._must_be_open(db, case_id)
             row = db.get(Evidence, evidence_id)
             row.note = note.strip() or None
             db.commit()
@@ -228,6 +238,7 @@ class Workspace:
         from eviforge.core.jobs import OURS, enqueue_job
 
         with self.session() as db:
+            self._must_be_open(db, case_id)
             more = {"evidence_id": evidence_id} if evidence_id else {}
             jobs = [enqueue_job(db, self.settings, case_id, name, {**(options or {}), **more, "actor": self.user}) for name in modules]
             if chosen:
@@ -318,6 +329,7 @@ class Workspace:
 
     def change_finding(self, case_id: str, finding_id: str, *, status: str | None = None, note: str | None = None) -> dict[str, Any]:
         with self.session() as db:
+            self._must_be_open(db, case_id)
             row = db.get(Finding, finding_id)
             if not row:
                 raise Problem("This finding is gone. Another run of the module no longer reports it")
@@ -332,6 +344,7 @@ class Workspace:
     def add_finding(self, case_id: str, title: str, severity: str = "medium", why: str | None = None, evidence_id: str | None = None, time: datetime | None = None) -> dict[str, Any]:
         """A finding that a person writes down by hand."""
         with self.session() as db:
+            self._must_be_open(db, case_id)
             row = Finding(case_id=case_id, evidence_id=evidence_id, title=title.strip()[:500], severity=FindingSeverity(severity), status=FindingStatus.TRIAGED, description=(why or "").strip() or None, time=moment(time), author=self.user)
             db.add(row)
             db.commit()
