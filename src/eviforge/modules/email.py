@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import email
 import hashlib
-import mailbox
 import re
 from collections.abc import Iterator
 from email.errors import HeaderParseError
@@ -12,14 +11,16 @@ from email.parser import BytesHeaderParser
 from email.utils import getaddresses, parsedate_to_datetime
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import parse_qs, unquote
 
 from eviforge.modules.base import FileModule, Skip, count, event, finding, moment, short
 from eviforge.modules.inventory import InventoryModule
-from eviforge.modules.kinds import Kind, decode, recognise, recognise_bytes
+from eviforge.modules.kinds import MAIL_MARK, Kind, decode, recognise, recognise_bytes
 from eviforge.modules.macros import MacrosModule
 from eviforge.modules.names import leaf, runs_when_opened, safe_name, suffixes, trick, visible
+from eviforge.modules.office import open_box
+from eviforge.modules.outlook import message_in
 from eviforge.modules.values import EMAIL, IPV4, TRAILING, URL, host_of, is_ip, is_outside
 
 # Digits, Cyrillic letters and Greek letters that pass for a Latin one.
@@ -120,18 +121,49 @@ def parse(data: bytes) -> Message:
         return BytesHeaderParser().parsebytes(data)
 
 
-def messages(path: Path, kind: Kind, limit: int) -> Iterator[Message]:
-    if kind.name == "Mailbox":
-        box = mailbox.mbox(str(path), create=False)
+def messages(path: Path, kind: Kind) -> Iterator[Message]:
+    if kind.name == "Outlook data file":
+        raise Skip("Outlook keeps this file in a form of its own. Turn it into a mailbox first, for example with readpst -r, and add that")
+    if kind.name == "Outlook message":
         try:
-            for number, key in enumerate(box.iterkeys()):
-                if number >= limit:
-                    return
-                yield parse(box.get_bytes(key))
-        finally:
-            box.close()
-    else:
-        yield parse(path.read_bytes())
+            box = open_box(path)
+        except ImportError:
+            raise Skip("The reader for Outlook messages is missing. Install it with: pip install olefile") from None
+        if not box:
+            raise ValueError("The Outlook message is damaged and cannot be opened")
+        with box:
+            yield message_in(box)
+        return
+    with path.open("rb") as file:
+        if kind.name == "Mailbox":
+            yield from map(parse, split(file))
+        else:
+            data = file.read()
+            # Apple Mail writes the length of a mail in front of it and its own notes behind.
+            if size := re.match(rb"(\d{1,12}) *\r?\n", data):
+                data = data[size.end():][:int(size[1])]
+            yield parse(data)
+
+
+def split(file: BinaryIO) -> Iterator[bytes]:
+    """The mails in a mailbox. A line of text can begin with "From " too, so an empty line has to stand in front of the mark and a header behind it."""
+    mail, start, empty = [], b"", True
+    for line in file:
+        if start:
+            if re.match(MAIL_MARK.encode(), start + line):
+                if mail:
+                    yield b"".join(mail)
+                mail = []
+            else:
+                mail.append(start)
+            start = b""
+        if empty and line.startswith(b"From "):
+            start = line
+        else:
+            mail.append(line[1:] if line[:1] == b">" and line.lstrip(b">").startswith(b"From ") else line)
+        empty = not line.strip()
+    if mail:
+        yield b"".join(mail)
 
 
 def header(message: Message, name: str) -> str:
@@ -260,14 +292,14 @@ def judge_page(saved: Path, name: str) -> list[dict[str, Any]]:
     return []
 
 
-def carried(message: Message, attached: list[dict[str, Any]], out: Path, limit: int) -> Iterator[Message]:
+def carried(message: Message, attached: list[dict[str, Any]], out: Path) -> Iterator[Message]:
     """The mails that are attached to a mail, for example because somebody forwarded a suspicious one."""
     for part in parts_of(message):
         if part.get_content_type() in {"message/rfc822", "message/global"} and part.is_multipart():
             yield part.get_payload(0)
     for item in attached:
         if item["family"] == "mail":
-            yield from messages(out.parent / item["saved_as"], Kind(item["kind"], "mail"), limit)
+            yield from messages(out.parent / item["saved_as"], Kind(item["kind"], "mail"))
 
 
 def judge(mail: dict[str, Any], message: Message) -> list[dict[str, Any]]:
@@ -279,10 +311,13 @@ def judge(mail: dict[str, Any], message: Message) -> list[dict[str, Any]]:
 
     if message.get_content_maintype() == "multipart" and not message.is_multipart():
         say("The parts of a mail cannot be told apart", "medium", f"“{title}” says that it has several parts, but they are damaged or lie inside each other hundreds of times. Filters give up on such a mail, so look at it yourself.")
+    if sound := getattr(message, "sound", ""):
+        say("The reminder of a mail loads its sound from another computer", "high", f"As soon as the reminder is due, Outlook signs in at {short(sound, 200)} without asking, and whoever runs that server gets the login. The hole is known as CVE-2023-23397.", sound)
     others = [address for _, address in people(message, "From") if address != mail["from_address"]]
     if others:
         say("A mail names more than one sender", "medium", f"Mail programs show only one of them. Besides {mail['from_address']} the mail “{title}” names {others[0]}.", others[0])
-    sender = domain_of(mail["from_address"])
+    # Inside a company Outlook writes a path of its own instead of an address.
+    sender = domain_of(mail["from_address"]) if "@" in mail["from_address"] else ""
     home, circular = base_domain(sender), any(all_headers(message, name) for name in ("List-Id", "List-Post", "List-Unsubscribe"))
     copy = looks_like(sender, f"{mail['from_name']} {mail['subject']}")
     if copy:
@@ -290,7 +325,7 @@ def judge(mail: dict[str, Any], message: Message) -> list[dict[str, Any]]:
     claimed = EMAIL.search(mail["from_name"])
     if claimed and base_domain(domain_of(claimed.group())) != home:
         say(f"The sender's name shows a different address: {claimed.group()}", "high", f"Mail programs often show only the name. The real address is {mail['from_address']}.", mail["from_address"])
-    reply = domain_of(mail["reply_to"]) if mail["reply_to"] else ""
+    reply = domain_of(mail["reply_to"]) if mail["reply_to"] and sender else ""
     # Answers to a mailing list go to the list, which is among the receivers.
     known = " ".join([mail["to"], mail["cc"], *all_headers(message, "List-Id"), *all_headers(message, "List-Post")]).lower()
     if reply and base_domain(reply) != home and mail["reply_to"].lower() not in known:
@@ -332,12 +367,12 @@ class EmailModule(FileModule):
     def fits(self, kind: Kind) -> bool:
         return kind.family == "mail"
 
-    def look(self, path: Path, out: Path, max_messages: int = 2_000, **options) -> dict[str, Any]:
+    def look(self, path: Path, out: Path, max_messages: int = 5_000, **options) -> dict[str, Any]:
         kind = recognise(path)
         if kind.family != "mail" and path.suffix.lower() not in {".eml", ".mbox"}:
             raise Skip("Not a mail or a mailbox")
         mails, findings, events, known = [], [], [], {}
-        sources = [(messages(path, kind, max_messages), None)]
+        sources = [(messages(path, kind), None)]
         while sources and len(mails) < max_messages:
             message = next(sources[-1][0], None)
             if message is None:
@@ -353,12 +388,14 @@ class EmailModule(FileModule):
                 "date": when(header(message, "Date")), "message_id": header(message, "Message-ID"), "program": header(message, "X-Mailer") or header(message, "User-Agent"),
                 "text": text[:20_000], "links": links[:200], "hops": hops, "attachments": attachments(message, out, known), "attached_to": sources[-1][1],
             }
-            sources.append((carried(message, mail["attachments"], out, max_messages), mail["subject"] or "a mail without a subject"))
+            sources.append((carried(message, mail["attachments"], out), mail["subject"] or "a mail without a subject"))
             mails.append(mail)
             findings += judge(mail, message)
             events.append(event(mail["date"], f"Mail from {mail['from_address'] or 'an unknown sender'}: {short(mail['subject'] or 'no subject', 80)}", "mail"))
         if not mails:
             raise Skip("The mailbox is empty")
+        if any(next(source, None) for source, _ in sources):
+            findings.append(finding(f"Only the first {max_messages:,} mails in {path.name} were read", "low", "There are more. Run the module again with a higher max_messages to read them all.", where=path.name))
         if len(known) == MOST_SAVED:
             findings.append(finding(f"{path.name} has more attachments than were saved", "low", f"Only the first {MOST_SAVED:,} different ones were saved and examined.", where=path.name))
         attached = sum(len(mail["attachments"]) for mail in mails)
