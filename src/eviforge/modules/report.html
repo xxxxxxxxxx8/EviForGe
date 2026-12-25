@@ -278,7 +278,7 @@ tbody tr:has(th) { break-after: avoid }
   {% if custody.whole %}
   <p class="before"><span class="good">The chain is whole.</span> Every entry carries the hash of the one before it, and all {{ number_of(custody.entries | length, "entry", "entries") }} fit. So nobody changed, removed or added an entry in the middle. The hash of the last entry, kept somewhere outside of this computer, also proves that nobody replaced the log as a whole.</p>
   {% else %}
-  <p class="before"><span class="level critical">The chain is broken:</span> {{ custody.reason }}. An entry was changed or removed, so this log cannot be trusted from there on.</p>
+  <p class="before"><span class="level critical">The chain is broken.</span> The log is no longer the way EviForge wrote it: {{ custody.reason }}. Do not rely on it.</p>
   {% endif %}
   {% if custody.last %}<p class="before">Hash of the last entry<br><code>{{ custody.last }}</code></p>{% endif %}
   <table>

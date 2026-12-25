@@ -27,7 +27,7 @@ export async function show(stage) {
   grow();
   fill(stage, make('div', { class: 'chain' },
     make('p', {}, whole ? [make('span', { class: 'confirmed-mark' }, 'The chain is whole.'), ` Every entry carries the hash of the one before it, and all ${count(entries.length, 'entry', 'entries')} fit.`]
-      : [make('span', { class: 'worst', data: { worst: 'critical' } }, 'The chain is broken.'), ` An entry was changed or removed: ${reason}.`]),
+      : [make('span', { class: 'worst', data: { worst: 'critical' } }, 'The chain is broken.'), ` The log is no longer the way EviForge wrote it: ${reason}.`]),
     last && make('p', { class: 'soft' }, 'Write down the hash of the last entry somewhere else, and nobody can swap the whole log unnoticed.'),
     last && make('button', { type: 'button', class: 'hash', title: 'Copy', 'aria-label': `Copy the last hash ${last}`, onclick: () => copy(last) }, last)),
   make('table', { class: 'log' }, make('thead', {}, make('tr', {}, ['Time (UTC)', 'Who', 'What'].map(text => make('th', {}, text)))), body), make('p', { class: 'buttons' }, more));
