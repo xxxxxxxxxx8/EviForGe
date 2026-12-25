@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Iterator
 from typing import Annotated, Any
 
@@ -12,10 +13,11 @@ from eviforge.config import load_settings
 from eviforge.core.audit import audit_from_user
 from eviforge.core.auth import User, require_roles
 from eviforge.core.custody import append_entry
-from eviforge.core.db import create_session_factory
+from eviforge.core.db import create_session_factory, get_setting
 from eviforge.core.models import Case, Evidence
 
 logger = logging.getLogger(__name__)
+LARGEST_UPLOAD = 1 << 30
 
 
 def open_db() -> Iterator[Session]:
@@ -46,6 +48,11 @@ def find_evidence(case_id: str, evidence_id: str, db: Db) -> Evidence:
 
 
 TheEvidence = Annotated[Evidence, Depends(find_evidence)]
+
+
+def largest_upload(db: Session) -> int:
+    chosen = os.getenv("EVIFORGE_MAX_UPLOAD_BYTES") or get_setting(db, "max_upload_bytes")
+    return int(chosen) if chosen and int(chosen) > 0 else LARGEST_UPLOAD
 
 
 def numbers_of(db: Session, case_id: str) -> dict[str, int]:
