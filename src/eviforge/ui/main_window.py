@@ -4,13 +4,14 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from functools import partial
+from html import escape
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QRadialGradient, QTextLayout, QTextOption
 from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
-                               QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
+                               QSizePolicy, QSplitter, QStackedWidget, QStyledItemDelegate, QTabWidget, QVBoxLayout, QWidget)
 
 from eviforge.config import ACK_TEXT
 from eviforge.desktop_backend import DesktopBackend
@@ -61,6 +62,61 @@ def button(text: str, action: Callable[[], None], look: str = "") -> QPushButton
     return made
 
 
+def hint(text: str) -> str:
+    """Qt reads a tooltip as HTML when it looks like HTML, and names come out of the evidence."""
+    return f"<p>{escape(text)}</p>" if text else ""
+
+
+class Brief(QLabel):
+    """A name or a note on a few lines, however long it is. An ellipsis stands for the rest, and the tooltip has all of it."""
+
+    def __init__(self, look: str, lines: int = 1) -> None:
+        super().__init__()
+        self.lines, self.whole = lines, ""
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setProperty("look", look)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def tell(self, text: object) -> None:
+        self.whole = " ".join(safe(text).split())
+        self.setAccessibleName(self.whole)
+        self.setVisible(bool(self.whole))
+        self._fit()
+
+    def resizeEvent(self, _) -> None:
+        self._fit()
+
+    def _fit(self) -> None:
+        self.ensurePolished()
+        layout, rows, letters = QTextLayout(self.whole, self.font()), [], self.whole.encode("utf-16-le")
+        layout.setTextOption(QTextOption(Qt.AlignmentFlag.AlignLeft))
+        layout.beginLayout()
+        while len(rows) < self.lines and (line := layout.createLine()).isValid():
+            line.setLineWidth(max(1, self.width()))
+            # Qt counts in UTF-16, where some letters take two places.
+            start, end = 2 * line.textStart(), 2 * (line.textStart() + line.textLength())
+            rows.append(letters[start:end if len(rows) + 1 < self.lines else None].decode("utf-16-le", "replace").rstrip())
+        layout.endLayout()
+        rows[-1:] = [self.fontMetrics().elidedText(row, Qt.TextElideMode.ElideRight, self.width()) for row in rows[-1:]]
+        self.setText("\n".join(rows))
+        self.setToolTip(hint(self.whole) if "".join(rows).replace(" ", "") != self.whole.replace(" ", "") else "")
+
+
+class Slim(QStyledItemDelegate):
+    """A long row ends in an ellipsis. It does not push the list sideways."""
+
+    def sizeHint(self, option, index) -> QSize:
+        return QSize(80, super().sizeHint(option, index).height())
+
+
+class Shelf(QScrollArea):
+    """The markers stand in one row, so the wheel moves them sideways."""
+
+    def wheelEvent(self, event) -> None:
+        turn, bar = event.angleDelta(), self.horizontalScrollBar()
+        bar.setValue(bar.value() - (turn.x() or turn.y()))
+
+
 def worst(item: dict[str, Any]) -> tuple[str, str]:
     if item["running"]:
         return f"{count(item['running'], 'module')} to go", "pencil"
@@ -71,11 +127,16 @@ def worst(item: dict[str, Any]) -> tuple[str, str]:
 class Exhibit(QAbstractButton):
     """A numbered marker on the bench. Without an exhibit it is the dashed one that adds evidence."""
 
-    def __init__(self, item: dict[str, Any] | None, chosen: str | None) -> None:
+    def __init__(self) -> None:
         super().__init__()
+        self.setFixedSize(136, 130)
+
+    def take(self, item: dict[str, Any] | None, chosen: str | None) -> None:
         self.item, self.chosen, self.faded = item, bool(item) and item["id"] == chosen, bool(chosen and item and item["id"] != chosen)
-        self.setFixedSize(136, 142)
-        self.setAccessibleName(f"Exhibit {item['number']}, {safe(item['name'])}, {worst(item)[0]}" if item else "Add evidence")
+        self.name = " ".join(safe(item["name"]).split()) if item else "Add evidence"
+        self.setAccessibleName(f"Exhibit {item['number']}, {self.name}, {worst(item)[0]}" if item else self.name)
+        self.setToolTip(hint(f"{self.name}, {item['kind']}, {bytes_in_words(item['size'])}") if item else "")
+        self.update()
 
     def paintEvent(self, _) -> None:
         painter = QPainter(self)
@@ -99,7 +160,7 @@ class Exhibit(QAbstractButton):
         painter.setOpacity(1)
         painter.setPen(QColor(colour["ink"]))
         painter.setFont(font(15, 500))
-        name = painter.fontMetrics().elidedText(safe(self.item["name"]) if self.item else "Add evidence", Qt.TextElideMode.ElideMiddle, 128)
+        name = painter.fontMetrics().elidedText(self.name, Qt.TextElideMode.ElideMiddle, 128)
         painter.drawText(QRectF(0, 84, 136, 20), Qt.AlignmentFlag.AlignCenter, name)
         if self.item:
             text, paint = worst(self.item)
@@ -108,7 +169,7 @@ class Exhibit(QAbstractButton):
             painter.drawText(QRectF(0, 104, 136, 18), Qt.AlignmentFlag.AlignCenter, text)
         if self.hasFocus():
             painter.setPen(QPen(QColor(colour["link"]), 2))
-            painter.drawRect(2, 2, 132, 138)
+            painter.drawRect(2, 2, 132, 126)
 
 
 class Scale(QWidget):
@@ -221,21 +282,21 @@ class MainWindow(QMainWindow):
         page, column, head = QWidget(), QVBoxLayout(), QHBoxLayout()
         page.setLayout(column)
         column.setContentsMargins(0, 0, 0, 0)
-        self.title = words("", "title")
+        self.title = Brief("title")
         head.addWidget(self.title, 1)
         self.examine = button("Examine the rest", self.examine_rest)
         for part in (self.examine, button("Open the report", self.open_report, "main"), button("Export", self.export), button("Change the note", self.change_note, "quiet")):
             head.addWidget(part)
         column.addLayout(head)
-        self.note = words("", "quiet", wrap=True)
+        self.note = Brief("quiet", 2)
         column.addWidget(self.note)
         bench, self.bench = QWidget(), QHBoxLayout()
         bench.setLayout(self.bench)
         self.bench.setContentsMargins(0, 0, 0, 0)
         self.bench.setSpacing(0)
-        scene = QScrollArea(widgetResizable=True)
+        self.scene = scene = Shelf(widgetResizable=True)
         scene.setFrameShape(QFrame.Shape.NoFrame)
-        scene.setFixedHeight(160)
+        scene.setFixedHeight(148)
         scene.setWidget(bench)
         bench.setObjectName("page")
         column.addWidget(scene)
@@ -266,14 +327,18 @@ class MainWindow(QMainWindow):
         self.inside = QPlainTextEdit(readOnly=True, placeholderText="Choose a file to look inside.")
         self.inside.setFont(font(13, 400, "monospace"))
         right.addWidget(self.inside)
-        right.addWidget(words("Files that came out of evidence may be harmful. Do not start them on a computer that you need.", "quiet", wrap=True))
-        right.addWidget(button("Save a copy", self.save_copy), 0, Qt.AlignmentFlag.AlignLeft)
+        below = QHBoxLayout()
+        below.addWidget(button("Save a copy", self.save_copy))
+        below.addWidget(words("Files that came out of evidence may be harmful. Do not start them on a computer that you need.", "quiet", wrap=True), 1)
+        right.addLayout(below)
         files.addWidget(self.files)
         files.addWidget(beside)
         files.setSizes([380, 700])
         for part, name in ((sheet, "Findings"), (timeline, "Timeline"), (files, "Files")):
             self.tabs.addTab(part, name)
         column.addWidget(self.tabs, 1)
+        for rows in (self.cases, self.events, self.files):
+            rows.setItemDelegate(Slim(rows))
         return page
 
     # What is shown
@@ -293,16 +358,33 @@ class MainWindow(QMainWindow):
             self.cases.addItem(item)
         self.none.setVisible(not cases)
         self.cases.setVisible(bool(cases))
+        self.cases.setFocus()
 
     def open_case(self, case_id: str) -> None:
         self.case, self.evidence, self.shown = case_id, None, {}
         self.pages.setCurrentIndex(1)
+        self.tabs.tabBar().setFocus()
         self.refresh()
 
     def refresh(self) -> None:
         if self.case:
             case, evidence, text = self.case, self.evidence, self.search.text().strip() or None
             self.errands.ask(lambda: self.backend.stand(case, evidence, text), lambda stand: self._fill_case(stand) if (case, evidence) == (self.case, self.evidence) else None)
+
+    def _set_out(self, exhibits: list[dict[str, Any]], known: list[str]) -> None:
+        """Markers that already stand on the bench stay there, and with them the place and the focus of the reader."""
+        if not known or known != [item["id"] for item in exhibits][:len(known)]:
+            emptied(self.bench)
+            self.markers: dict[str | None, Exhibit] = {}
+            self.bench.addStretch()
+        for place, item in enumerate([*exhibits, None]):
+            name = item and item["id"]
+            if name not in self.markers:
+                self.markers[name] = Exhibit()
+                self.markers[name].clicked.connect(partial(self.choose, name) if item else self.choose_files)
+                self.bench.insertWidget(place, self.markers[name])
+            self.markers[name].take(item, self.evidence)
+            self.markers[name].show()
 
     def _fill_case(self, stand: dict[str, Any]) -> None:
         running = sum(item["running"] for item in stand["exhibits"])
@@ -311,18 +393,12 @@ class MainWindow(QMainWindow):
         if stand == self.shown:
             return
         before, self.shown = self.shown, stand
-        self.title.setText(safe(stand["case"]["name"]))
-        self.note.setText(safe(stand["case"]["note"]))
+        self.title.tell(stand["case"]["name"])
+        self.note.tell(stand["case"]["note"])
         self.examine.setVisible(any(not item["examined"] for item in stand["exhibits"]))
         self.only.setVisible(bool(self.evidence))
         self.scale.show_pieces(stand["scale"])
-        emptied(self.bench)
-        for item in [*stand["exhibits"], None]:
-            exhibit = Exhibit(item, self.evidence)
-            exhibit.clicked.connect(partial(self.choose, item["id"]) if item else self.choose_files)
-            self.bench.addWidget(exhibit)
-            exhibit.show()
-        self.bench.addStretch()
+        self._set_out(stand["exhibits"], [item["id"] for item in before.get("exhibits", [])])
         if before.get("findings") != stand["findings"]:
             emptied(self.findings)
             for row in stand["findings"][:300]:
