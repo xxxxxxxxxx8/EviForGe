@@ -4,7 +4,7 @@ import enum
 from datetime import datetime
 import uuid
 
-from sqlalchemy import String, ForeignKey, Text, Enum, Integer, BigInteger, JSON, Float
+from sqlalchemy import String, ForeignKey, Text, Enum, Index, Integer, BigInteger, JSON, Float, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from eviforge.core.db import Base, utcnow, UtcDateTime
@@ -148,14 +148,17 @@ class Entity(Base):
     __tablename__ = "entities"
     
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id"), nullable=False, index=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id"), nullable=False)
     type: Mapped[str] = mapped_column(String(50), nullable=False) # ip, domain, email, etc.
-    value: Mapped[str] = mapped_column(String(1024), nullable=False, index=True)
+    value: Mapped[str] = mapped_column(String(1024), nullable=False)
     first_seen: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
     source_module: Mapped[str] = mapped_column(String(100), nullable=True)
-    evidence_id: Mapped[str] = mapped_column(ForeignKey("evidence.id"), nullable=True)
-    
+    evidence_id: Mapped[str] = mapped_column(ForeignKey("evidence.id"), nullable=True, index=True)
+
+    # The first one finds values that several exhibits share, the second one what is on the watchlist.
+    __table_args__ = (Index("ix_entities_shared", "case_id", "type", "value", "evidence_id"), Index("ix_entities_watched", "case_id", func.lower(value)))
+
 class IOC(Base):
     __tablename__ = "iocs"
     
@@ -206,16 +209,18 @@ class Event(Base):
     __tablename__ = "events"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id"), nullable=False, index=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id"), nullable=False)
     evidence_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     module: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    time: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    time: Mapped[str] = mapped_column(String(40), nullable=False)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     what: Mapped[str] = mapped_column(Text, nullable=False)
     detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Some file systems and cameras write local time without saying which.
     zone_known: Mapped[bool | None] = mapped_column(nullable=True)
     author: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    __table_args__ = (Index("ix_events_case_time", "case_id", "time", "id"), Index("ix_events_case_kind", "case_id", "kind"))
 
 
 class Note(Base):
