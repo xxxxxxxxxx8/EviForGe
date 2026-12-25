@@ -17,8 +17,8 @@ from pydantic import BaseModel
 
 from eviforge.config import ACK_TEXT, load_settings
 from eviforge.core.db import create_session_factory
-from eviforge.core.db import get_setting
-from eviforge.core.models import User
+from eviforge.core.db import get_setting, utcnow
+from eviforge.core.models import SignIn, User
 
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60
@@ -35,9 +35,6 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token", auto_error=Fals
 class Token(BaseModel):
     access_token: str
     token_type: str
-
-class TokenData(BaseModel):
-    username: Optional[str] = None
 
 @lru_cache
 def _own_key(key_file: Path) -> str:
@@ -80,6 +77,20 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     encoded_jwt = jwt.encode(to_encode, secret_key(), algorithm=ALGORITHM)
     return encoded_jwt
 
+def begin_sign_in(session: Session, user: User, lasts: timedelta) -> str:
+    """The token for a new sign-in."""
+    session.query(SignIn).filter(SignIn.expires < utcnow()).delete()
+    row = SignIn(user_id=user.id, expires=utcnow() + lasts)
+    session.add(row)
+    session.commit()
+    return create_access_token({"sub": user.username, "sid": row.id}, lasts)
+
+
+def end_sign_in(session: Session, request: Request) -> None:
+    session.query(SignIn).filter_by(id=request.state.sign_in).delete()
+    session.commit()
+
+
 def get_current_user(request: Request, token: str | None = Depends(oauth2_scheme)):
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -94,19 +105,16 @@ def get_current_user(request: Request, token: str | None = Depends(oauth2_scheme
         raise credentials_exception
     try:
         payload = jwt.decode(token, secret_key(), algorithms=[ALGORITHM])
-        username: str = payload.get("sub")
-        if username is None:
-            raise credentials_exception
-        token_data = TokenData(username=username)
     except JWTError:
         raise credentials_exception
-        
+
     settings = load_settings()
     SessionLocal = create_session_factory(settings.database_url)
     with SessionLocal() as session:
-        user = session.query(User).filter(User.username == token_data.username).first()
+        user = session.query(User).join(SignIn, SignIn.user_id == User.id).filter(SignIn.id == payload.get("sid"), User.username == payload.get("sub")).first()
         if user is None:
             raise credentials_exception
+        request.state.sign_in = payload["sid"]
         return user
 
 def get_current_active_user(current_user: User = Depends(get_current_user)):
