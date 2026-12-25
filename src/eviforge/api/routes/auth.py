@@ -29,6 +29,7 @@ from eviforge.core.db import create_session_factory, get_setting
 from eviforge.core.models import User
 from eviforge.core.audit import audit_from_user, client_ip
 from eviforge.config import ACK_TEXT, load_settings
+from eviforge.core import audit
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -197,7 +198,11 @@ def login_for_access_token(
 
         user = session.query(User).filter(User.username == form_data.username).first()
         
-        if not user or not verify_password(form_data.password, user.hashed_password):
+        if not verify_password(form_data.password, user.hashed_password if user else None):
+            # An unknown name is not kept, because people also type their password there by mistake.
+            action, details = ("auth.refused", {"username": user.username}) if user else ("auth.unknown", {})
+            audit.write_audit_log(session, action=action, actor="somebody", request=request, details=details)
+            session.commit()
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Incorrect username or password",
