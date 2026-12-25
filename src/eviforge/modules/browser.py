@@ -12,18 +12,27 @@ from eviforge.modules.names import leaf, runs_when_opened, trick, visible
 from eviforge.modules.values import host_of, is_ip
 
 CHROME_ZERO = datetime(1601, 1, 1, tzinfo=timezone.utc)
-APPLE_ZERO = datetime(2001, 1, 1, tzinfo=timezone.utc)
+APPLE_ZERO = datetime(2001, 1, 1, tzinfo=timezone.utc).timestamp()
 HOW = {0: "clicked a link", 1: "typed the address", 2: "opened a bookmark", 3: "inside a page", 5: "from the address bar", 6: "start page", 7: "sent a form", 8: "reloaded", 9: "searched"}
 ASKED = ("q", "query", "search_query", "p", "text", "wd")
 TABLES = {"urls": "Chrome", "moz_places": "Firefox", "history_items": "Safari", "logins": "Chrome logins", "cookies": "Chrome cookies", "moz_cookies": "Firefox cookies"}
 
 
-def chrome_time(value: int | None) -> str | None:
-    return moment(CHROME_ZERO + timedelta(microseconds=value)) if value and value < 1 << 55 else None
+def chrome_time(value: Any) -> str | None:
+    return moment(CHROME_ZERO + timedelta(microseconds=value)) if is_number(value) and 0 < value < 1 << 55 else None
 
 
-def unix_time(value: int | None) -> str | None:
-    return moment(value / 1_000_000) if value else None
+def unix_time(value: Any) -> str | None:
+    return moment(value / 1_000_000) if value and is_number(value) else None
+
+
+def apple_time(value: Any) -> str | None:
+    return moment(APPLE_ZERO + value) if value and is_number(value) else None
+
+
+def is_number(value: Any) -> bool:
+    """A damaged history, or one that somebody changed, can hold anything in the place of a date."""
+    return isinstance(value, (int, float))
 
 
 def searched(url: str) -> str | None:
@@ -103,7 +112,7 @@ class BrowserModule(FileModule):
         if {"history_items", "history_visits"} <= tables:
             for url, title, total, time in base.execute(
                     "SELECT i.url, v.title, i.visit_count, v.visit_time FROM history_visits v JOIN history_items i ON i.id = v.history_item ORDER BY v.visit_time DESC LIMIT ?", (limit,)):
-                add(url, title, moment(APPLE_ZERO + timedelta(seconds=time)) if time else None, total)
+                add(url, title, apple_time(time), total)
         return found
 
     @staticmethod
