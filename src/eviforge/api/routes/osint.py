@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import re
 import shutil
+from contextlib import suppress
 from datetime import datetime
+from itertools import count
 from pathlib import Path
+from typing import BinaryIO
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -80,19 +83,28 @@ def update_action(request: Request, case: TheCase, action_id: str, change: Actio
     return action
 
 
+def _new_file(folder: Path, name: str) -> BinaryIO:
+    """Open a file that nobody else has, under this name or with a number in front."""
+    for number in count(1):
+        with suppress(FileExistsError):
+            return (folder / (name if number == 1 else f"{number}-{name}")).open("xb")
+
+
 @router.post("/actions/{action_id}/attachments")
 def upload_attachment(request: Request, case: TheCase, action_id: str, db: Db, user: Editor, file: UploadFile = File(...)):
     action = _find(db, case.id, action_id)
-    name = re.sub(r"[^\w.-]+", "_", Path((file.filename or "").replace("\\", "/")).name).lstrip(".")
+    # Most systems allow 255 bytes for a name. The end of it says what kind of file it is.
+    name = re.sub(r"[^\w.-]+", "_", Path((file.filename or "").replace("\\", "/")).name).encode()[-200:].decode("utf-8", "ignore").lstrip(".")
     if not name:
         raise HTTPException(400, "Invalid filename")
-    folder = load_settings().vault_dir / case.id / "artifacts" / "osint" / (re.sub(r"[^\w.-]+", "_", action.provider).strip("._-") or "unknown")
+    folder = load_settings().vault_dir / case.id / "artifacts" / "osint" / (re.sub(r"[^\w.-]+", "_", action.provider).encode()[:200].decode("utf-8", "ignore").strip("._-") or "unknown")
     folder.mkdir(parents=True, exist_ok=True)
-    target, number = folder / name, 1
-    while target.exists():
-        number += 1
-        target = folder / f"{number}-{name}"
-    with target.open("wb") as out:
-        shutil.copyfileobj(file.file, out)
+    with _new_file(folder, name) as out:
+        target = Path(out.name)
+        try:
+            shutil.copyfileobj(file.file, out)
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
     note_down(db, request, user, "privacy.attachment", case_id=case.id, custody=True, provider=action.provider, filename=target.name)
     return {"filename": target.name, "path": f"osint/{folder.name}/{target.name}"}

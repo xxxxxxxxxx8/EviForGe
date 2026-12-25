@@ -20,6 +20,7 @@ from eviforge.config import Settings, load_settings
 from eviforge.core.db import create_session_factory, utcnow
 from eviforge.core.models import Evidence, Job, JobStatus
 from eviforge.core.sanitize import sanitize_text
+from eviforge.core.trouble import FULL, disk_is_full, in_words
 from eviforge.modules.base import ForensicModule
 from eviforge.modules.kinds import Kind
 
@@ -33,7 +34,7 @@ CLASSES = (
     "timeline.TimelineModule", "reports.ReportModule",
 )
 ON_REQUEST = {"verify"}
-PREVIEW = ("status", "summary", "reason", "error", "count", "file_count", "integrity_ok", "output_file")
+PREVIEW = ("status", "summary", "reason", "error", "count", "file_count", "integrity_ok")
 
 MODULE_REGISTRY: dict[str, type[ForensicModule]] = {}
 
@@ -140,7 +141,7 @@ def execute_module_task(job_id: str) -> dict[str, Any]:
     except MemoryError:
         problem = "This file needs more memory than the limit allows. EVIFORGE_JOB_MAX_MB raises it."
     except Exception as error:
-        problem, details = str(error) or type(error).__name__, traceback.format_exc()
+        problem, details = in_words(error), traceback.format_exc()
     return _finish(settings, open_session, job_id, case_id, evidence_id, name, actor, result, problem, details)
 
 
@@ -163,9 +164,9 @@ def _finish(settings: Settings, open_session, job_id, case_id, evidence_id, name
             try:
                 remember(session, case_id, evidence_id, name, result.get("output_file"))
                 session.commit()
-            except Exception:
+            except Exception as error:
                 session.rollback()
-                problem, details = "The result was written, but it could not be added to the case", traceback.format_exc()
+                problem, details = FULL if disk_is_full(error) else "The result was written, but it could not be added to the case", traceback.format_exc()
         job = session.get(Job, job_id)
         job.status = JobStatus.FAILED if problem else JobStatus.COMPLETED
         job.completed_at = utcnow()
@@ -173,7 +174,7 @@ def _finish(settings: Settings, open_session, job_id, case_id, evidence_id, name
         job.output_files_json = json.dumps(files)
         preview = {key: result[key] for key in PREVIEW if key in result} | {"findings": len(result.get("findings") or [])}
         job.result_preview_json = json.dumps(preview, sort_keys=True, default=str)
-        job.result_json = json.dumps({key: value for key, value in result.items() if key != "output_files"}, sort_keys=True, default=str)
+        job.result_json = json.dumps({key: value for key, value in result.items() if not key.startswith("output_file")}, sort_keys=True, default=str)
         session.commit()
     what = {"job_id": job_id, "module": name, "evidence_id": evidence_id}
     append_entry(settings.vault_dir / case_id / "chain_of_custody.log", actor=actor, action="job.failed" if problem else "job.complete",
