@@ -1,15 +1,12 @@
 """What the modules found, put together: findings, timeline, shared values, search and custody."""
 from __future__ import annotations
 
-import csv
-import hashlib
-import io
-import json
 import re
-import tempfile
-import zipfile
+import time
+import uuid
 from collections import Counter
-from datetime import datetime, timezone
+from contextlib import suppress
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -24,11 +21,11 @@ from eviforge.api.routes.artifacts import REPORT_RULES
 from eviforge.api.scale import scale
 from eviforge.config import load_settings
 from eviforge.core.auth import User, ack_dependency, get_current_active_user
+from eviforge.core.export import file_name, write_export
 from eviforge.core.indexer import threads
 from eviforge.core.models import Entity, Event, Evidence, Finding, FindingSeverity, FindingStatus
 from eviforge.modules.base import moment
 from eviforge.modules.reports import LEVELS, ReportModule, custody_of
-from eviforge.modules.timeline import TimelineModule, safe_cell
 
 router = APIRouter(prefix="/cases/{case_id}", tags=["findings"], dependencies=[Depends(ack_dependency), Depends(get_current_active_user)])
 STATUS = {"open": FindingStatus.OPEN, "confirmed": FindingStatus.TRIAGED, "dismissed": FindingStatus.CLOSED}
@@ -217,47 +214,20 @@ def custody(case: TheCase, db: Db):
 @router.get("/export")
 def export(request: Request, case: TheCase, db: Db, user: Editor, evidence: bool = False):
     """Everything about a case in one ZIP: report, timeline, findings, results, custody log, and a list of checksums to prove that nothing changed since."""
+    if evidence and user.role != "admin":
+        raise HTTPException(403, "Only an administrator may take the evidence files themselves along. Export the case without them")
+    target = _uploads() / f"{uuid.uuid4()}.zip"
     note_down(db, request, user, "case.export", case_id=case.id, custody=True, with_evidence=evidence)
-    root = load_settings().vault_dir / case.id
-    report = Path(ReportModule().run(case.id)["output_file"])
-    TimelineModule().run(case.id)
-    numbers = numbers_of(db, case.id)
-    findings = [_finding(row, numbers) for row in db.query(Finding).filter_by(case_id=case.id)]
-    exhibits = [{"number": numbers[row.id], "id": row.id, "file": Path(row.path).name, "kind": row.kind, "size": row.size_bytes, "added": row.ingested_at.isoformat(), "sha256": row.sha256, "md5": row.md5, "note": row.note,
-                 "origin": row.origin} for row in db.query(Evidence).filter_by(case_id=case.id).order_by(Evidence.ingested_at, Evidence.id)]
-    table = io.StringIO()
-    rows = csv.writer(table)
-    rows.writerow(["Exhibit", "File", "Kind", "Size", "SHA-256", "MD5", "Added"])
-    rows.writerows([safe_cell(item[key]) for key in ("number", "file", "kind", "size", "sha256", "md5", "added")] for item in exhibits)
-    texts = {"case.json": json.dumps({"id": case.id, "name": case.name, "note": case.note, "opened": case.created_at.isoformat(), "exported": datetime.now(timezone.utc).isoformat(), "by": user.username, "exhibits": exhibits}, ensure_ascii=False, indent=1),
-             "findings.json": json.dumps(findings, ensure_ascii=False, indent=1), "exhibits.csv": table.getvalue()}
-    files = {"report.html": report, "timeline.csv": root / "artifacts" / "timeline" / "timeline.csv", "chain_of_custody.log": root / "chain_of_custody.log"}
-    files |= {f"results/{path.relative_to(root / 'artifacts').as_posix()}": path for path in sorted((root / "artifacts").rglob("*")) if path.is_file() and path.relative_to(root / "artifacts").parts[0] not in {"reports", "timeline"}}
-    if evidence:
-        files |= {f"evidence/{numbers.get(path.parent.name, 0):03d}-{path.name}": path for path in sorted((root / "evidence").glob("*/*"))}
-
-    with tempfile.NamedTemporaryFile(suffix=".zip", dir=_uploads(), delete=False) as empty:
-        target = Path(empty.name)
-    sums = []
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as pack:
-        for name, text in texts.items():
-            pack.writestr(name, text)
-            sums.append((hashlib.sha256(text.encode()).hexdigest(), name))
-        for name, path in files.items():
-            if path.is_file():
-                sha, about = hashlib.sha256(), zipfile.ZipInfo.from_file(path, name, strict_timestamps=False)
-                about.compress_type = zipfile.ZIP_DEFLATED
-                with path.open("rb") as source, pack.open(about, "w", force_zip64=True) as copy:
-                    while block := source.read(1 << 20):
-                        sha.update(block)
-                        copy.write(block)
-                sums.append((sha.hexdigest(), name))
-        pack.writestr("SHA256SUMS", "".join(f"{digest}  {name}\n" for digest, name in sorted(sums, key=lambda item: item[1])))
-    title = re.sub(r"[^\w-]+", "-", case.name).strip("-")[:60] or "case"
-    return FileResponse(target, media_type="application/zip", filename=f"{title}.zip", background=BackgroundTask(target.unlink, missing_ok=True))
+    write_export(db, load_settings(), case, target, by=user.username, evidence=evidence)
+    return FileResponse(target, media_type="application/zip", filename=file_name(case.name), background=BackgroundTask(target.unlink, missing_ok=True))
 
 
 def _uploads() -> Path:
+    """Where uploads and exports wait for a moment. A server that gets killed cannot tidy up, so whatever has been lying here for a day goes now."""
     folder = load_settings().data_dir / "uploads"
     folder.mkdir(parents=True, exist_ok=True)
+    for path in folder.iterdir():
+        with suppress(OSError):
+            if time.time() - path.stat().st_ctime > 86400:
+                path.unlink()
     return folder

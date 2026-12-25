@@ -103,10 +103,14 @@ def _pack(target: Path, texts: dict[str, str | bytes], files: dict[str, Path]) -
             sums[name] = hashlib.sha256(data).hexdigest()
         for place, path in files.items():
             name, sha = _free(UNPORTABLE.sub("_", storable(place)), sums), hashlib.sha256()
-            # A ZIP knows no date before 1980, and evidence may have any date.
-            about = zipfile.ZipInfo.from_file(path, name, strict_timestamps=False)
+            try:
+                # A ZIP knows no date before 1980, and evidence may have any date.
+                about, source = zipfile.ZipInfo.from_file(path, name, strict_timestamps=False), path.open("rb")
+            except FileNotFoundError:
+                # A module that runs again at this moment replaces its results.
+                continue
             about.compress_type = zipfile.ZIP_DEFLATED
-            with path.open("rb") as source, pack.open(about, "w", force_zip64=True) as copy:
+            with source, pack.open(about, "w", force_zip64=True) as copy:
                 while block := source.read(BLOCK):
                     sha.update(block)
                     copy.write(block)
