@@ -1,0 +1,7 @@
+# Only for the check on GitHub. Some of its machines listen on 127.0.0.2:443 themselves,
+# and then nobody gets port 443 on all addresses. So the check asks for 127.0.0.1 alone.
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
