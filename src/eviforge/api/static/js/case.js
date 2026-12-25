@@ -56,7 +56,9 @@ async function drawPanel() {
 
 /** While modules work, a list that grows under somebody's eyes is a nuisance. Whoever reads gets a button instead. */
 function offerPanel() {
-  const reading = panel.contains(document.activeElement) || panel.getBoundingClientRect().top < 0;
+  // Whoever writes in a window still needs the line of the list that it belongs to.
+  const place = document.querySelector('dialog[open]')?.opener ?? document.activeElement;
+  const reading = panel.contains(place) || panel.getBoundingClientRect().top < 0;
   if (!reading) return drawPanel();
   panel.querySelector('.fresh')?.remove();
   panel.prepend(make('button', { type: 'button', class: 'small fresh', onclick: () => { panel.focus(); drawPanel(); } }, 'There are new results. Show them'));
