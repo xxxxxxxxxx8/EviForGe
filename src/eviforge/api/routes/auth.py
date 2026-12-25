@@ -27,22 +27,13 @@ from eviforge.core.auth import (
 from eviforge.core.authorisation import confirm
 from eviforge.core.db import create_session_factory, get_setting
 from eviforge.core.models import User
-from eviforge.core.audit import audit_from_user
+from eviforge.core.audit import audit_from_user, client_ip
 from eviforge.config import ACK_TEXT, load_settings
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 _MEM_RATE_LIMIT: dict[str, tuple[int, float]] = {}
 _FIRST_ACCOUNT = Lock()
-
-
-def _client_ip(request: Request) -> str:
-    trust_proxy = os.getenv("EVIFORGE_TRUST_PROXY", "0") == "1"
-    if trust_proxy:
-        fwd = request.headers.get("x-forwarded-for") or request.headers.get("x-real-ip")
-        if fwd:
-            return fwd.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
 
 
 def _enforce_login_rate_limit(request: Request, *, redis_url: str) -> None:
@@ -56,7 +47,7 @@ def _enforce_login_rate_limit(request: Request, *, redis_url: str) -> None:
     if limit <= 0 or window <= 0:
         return
 
-    ip = _client_ip(request)
+    ip = client_ip(request) or "unknown"
     bucket = int(time.time()) // window
     key = f"eviforge:ratelimit:login:{ip}:{bucket}"
 
