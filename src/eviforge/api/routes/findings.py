@@ -21,7 +21,7 @@ from starlette.background import BackgroundTask
 
 from eviforge.api.deps import Db, Editor, TheCase, note_down, numbers_of
 from eviforge.api.routes.artifacts import REPORT_RULES
-from eviforge.api.scale import scale
+from eviforge.api.scale import is_time, scale
 from eviforge.config import load_settings
 from eviforge.core.auth import User, ack_dependency, get_current_active_user
 from eviforge.core.indexer import threads
@@ -84,7 +84,7 @@ def add_finding(request: Request, case: TheCase, new: FindingNew, db: Db, user: 
     """A finding that an analyst writes down by hand."""
     _belongs(db, case.id, new.evidence_id)
     row = Finding(case_id=case.id, evidence_id=new.evidence_id, title=new.title.strip(), severity=FindingSeverity(new.severity), status=FindingStatus.TRIAGED, description=new.why,
-                  time=moment(new.time), author=user.username)
+                  time=_in_utc(new.time), author=user.username)
     db.add(row)
     db.commit()
     note_down(db, request, user, "finding.add", case_id=case.id, custody=True, title=row.title)
@@ -116,7 +116,20 @@ def _events(db: Db, case_id: str, evidence_id: str | None, kind: str | None, q: 
     return rows
 
 
-@router.get("/timeline")
+def _times(start: str | None = None, end: str | None = None) -> None:
+    for text in filter(None, (start, end)):
+        if not is_time(text):
+            raise HTTPException(422, f"{text[:40]} is not a time. Write it like 2026-03-14T02:20, or shorter")
+
+
+def _in_utc(time: datetime | None) -> str | None:
+    known = moment(time)
+    if time and not known:
+        raise HTTPException(422, "In UTC this time lies before the year 1 or after the year 9999")
+    return known
+
+
+@router.get("/timeline", dependencies=[Depends(_times)])
 def timeline(case: TheCase, db: Db, evidence_id: str | None = None, kind: str | None = None, q: str | None = None, start: str | None = None, end: str | None = None, limit: int = 200, offset: int = 0):
     kinds = dict(_events(db, case.id, evidence_id, None, q).with_entities(Event.kind, func.count()).group_by(Event.kind).all())
     rows = _events(db, case.id, evidence_id, kind, q)
@@ -131,7 +144,7 @@ def timeline(case: TheCase, db: Db, evidence_id: str | None = None, kind: str | 
          "zone_known": row.zone_known is not False, "author": row.author} for row in page]}
 
 
-@router.get("/scale")
+@router.get("/scale", dependencies=[Depends(_times)])
 def time_scale(case: TheCase, db: Db, evidence_id: str | None = None, start: str | None = None, end: str | None = None, everything: bool = False, most: int = 150):
     findings = db.query(Finding).filter(Finding.case_id == case.id, Finding.status != FindingStatus.CLOSED)
     if evidence_id:
@@ -151,7 +164,7 @@ def report(request: Request, case: TheCase, db: Db, user: User = Depends(get_cur
 def add_event(request: Request, case: TheCase, new: EventNew, db: Db, user: Editor):
     """Something that no file knows, such as a phone call."""
     _belongs(db, case.id, new.evidence_id)
-    row = Event(case_id=case.id, evidence_id=new.evidence_id, time=moment(new.time), kind="note", what=new.what.strip(), zone_known=True, author=user.username)
+    row = Event(case_id=case.id, evidence_id=new.evidence_id, time=_in_utc(new.time), kind="note", what=new.what.strip(), zone_known=True, author=user.username)
     db.add(row)
     db.commit()
     note_down(db, request, user, "event.add", case_id=case.id, custody=True, what=row.what)
