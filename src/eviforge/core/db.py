@@ -9,6 +9,7 @@ from pathlib import Path
 from sqlalchemy import DateTime, String, Text, TypeDecorator, create_engine, event, inspect, text
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+from sqlalchemy.schema import CreateIndex
 
 
 def utcnow() -> datetime:
@@ -59,7 +60,7 @@ def create_session_factory(database_url: str):
 
 
 def add_missing_columns(engine) -> None:
-    """A database from an older version lacks some columns. They are added and stay empty."""
+    """A database from an older version lacks some columns and indexes. The columns are added and stay empty."""
     tables = inspect(engine)
     for table in Base.metadata.sorted_tables:
         present = {column["name"] for column in tables.get_columns(table.name)}
@@ -73,6 +74,9 @@ def add_missing_columns(engine) -> None:
                     # Another process was faster.
                     if column.name not in {known["name"] for known in inspect(engine).get_columns(table.name)}:
                         raise
+        with engine.begin() as connection:
+            for index in table.indexes:
+                connection.execute(CreateIndex(index, if_not_exists=True))
 
 
 def get_setting(session: Session, key: str):
