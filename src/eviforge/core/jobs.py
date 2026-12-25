@@ -14,6 +14,7 @@ from typing import Any
 
 from redis import Redis
 from rq import Queue
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from eviforge.config import Settings, load_settings
@@ -71,9 +72,36 @@ def enqueue_job(session: Session, settings: Settings, case_id: str, tool_name: s
     session.add(job)
     session.commit()
     if queue:
-        job.rq_job_id = queue.enqueue("eviforge.worker.execute_module_task", number, job_timeout="2h").id
+        job.rq_job_id = _give(queue, number)
         session.commit()
     return job
+
+
+def _give(queue: Queue, job_id: str) -> str:
+    return queue.enqueue("eviforge.worker.execute_module_task", job_id, job_timeout="2h").id
+
+
+def hand_over() -> None:
+    """Redis can lose its queue, and somebody can stop using Redis. What still waits then goes to whoever runs jobs now. A job that is handed over twice runs once."""
+    settings, mode = load_settings(), _execution_mode()
+    with create_session_factory(settings.database_url)() as session:
+        left = session.query(Job).filter(Job.status == JobStatus.PENDING)
+        if mode != "queue":
+            left = left.filter(func.coalesce(Job.rq_job_id, "").notlike(OURS + "%"))
+        if not left.count():
+            return
+        try:
+            queue = _queue(settings, mode)
+            known = {*queue.get_job_ids(), *queue.started_job_registry.get_job_ids()} if queue else set()
+        except Exception as error:
+            logger.warning("The jobs have to wait. %s", error)
+            return
+        for job in left.order_by(Job.created_at, Job.id):
+            if job.rq_job_id not in known:
+                job.rq_job_id = _give(queue, job.id) if queue else OURS + job.id
+        session.commit()
+    if not queue:
+        execute_job_inline("")
 
 
 def execute_job_inline(job_id: str, *, async_mode: bool = True) -> None:
@@ -123,6 +151,7 @@ def waiting() -> int:
 def resume() -> None:
     """After a restart: what was running is lost, unless its process lives on. What was waiting goes on."""
     close_lost("The server stopped while this was running. Start it again.", nobody_left=True)
+    hand_over()
     if _execution_mode() != "queue" and waiting():
         execute_job_inline("")
 
@@ -135,6 +164,7 @@ async def watch(every: float = 10) -> None:
         await asyncio.sleep(every)
         try:
             await to_thread.run_sync(close_lost)
+            await to_thread.run_sync(hand_over)
         except Exception:
             logger.exception("Could not look after the jobs")
 
