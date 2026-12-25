@@ -46,6 +46,9 @@ def _answer(task: Callable[[], Any]) -> tuple[Any, str | None]:
 
 
 def why(code: int | None) -> str:
+    if code is None:
+        # That is all the worker of Redis says about a process that it ended itself.
+        return "This did not stop when its time was up, so its process was ended. EVIFORGE_JOB_TIMEOUT_SECONDS sets the limit."
     how = signal.Signals(-code).name if code and code < 0 else f"code {code}"
     if how in {"SIGINT", "SIGTERM"}:
         return "Somebody stopped this. Start it again."
