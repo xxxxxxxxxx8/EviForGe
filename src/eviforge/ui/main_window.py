@@ -321,6 +321,7 @@ class MainWindow(QMainWindow):
             exhibit = Exhibit(item, self.evidence)
             exhibit.clicked.connect(partial(self.choose, item["id"]) if item else self.choose_files)
             self.bench.addWidget(exhibit)
+            exhibit.show()
         self.bench.addStretch()
         if before.get("findings") != stand["findings"]:
             emptied(self.findings)

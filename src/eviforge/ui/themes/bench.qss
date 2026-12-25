@@ -1,3 +1,5 @@
+QWidget { font-family: "Barlow"; font-size: 15px; }
+QPlainTextEdit { font-family: monospace; font-size: 13px; }
 QMainWindow, QDialog, QWidget#page { background: $wall; }
 QLabel[look="title"] { font: 600 34px "Barlow Condensed"; }
 QLabel[look="quiet"] { color: $pencil; }
