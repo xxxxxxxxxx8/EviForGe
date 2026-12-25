@@ -7,14 +7,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from eviforge.api.deps import Admin, Db, note_down
-from eviforge.core.auth import ack_dependency, get_password_hash, require_roles
+from eviforge.core.auth import ack_dependency, hash_new, require_roles
 from eviforge.core.db import get_setting, set_setting
 from eviforge.core.models import User
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(ack_dependency), Depends(require_roles("admin"))])
 
 USERNAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{1,48}[a-zA-Z0-9]$")
-SHORTEST_PASSWORD = 12
 Role = Literal["admin", "analyst", "viewer"]
 ALLOWED_SETTINGS = {
     "max_upload_bytes": "Largest file that can be added through the browser, in bytes. Larger ones go through the import folder.",
@@ -43,9 +42,10 @@ class SettingsUpdate(BaseModel):
 
 
 def _strong(password: str) -> str:
-    if len(password) < SHORTEST_PASSWORD:
-        raise HTTPException(400, f"Password too short (min {SHORTEST_PASSWORD} chars)")
-    return get_password_hash(password)
+    try:
+        return hash_new(password)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
 
 
 def _find(user_id: str, db: Db) -> User:
