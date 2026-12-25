@@ -57,7 +57,24 @@ def _load_dotenv() -> None:
         value = value.strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
             value = value[1:-1]
-        os.environ[key] = value
+        if value:
+            os.environ[key] = value
+
+
+NUMBERS = ("JOB_MAX_MB", "JOB_TIMEOUT_SECONDS", "LOGIN_RATE_LIMIT", "LOGIN_RATE_WINDOW_SECONDS", "MAX_ARTIFACT_PREVIEW_BYTES", "MAX_UPLOAD_BYTES")
+
+
+def _check_numbers() -> None:
+    """Better no start at all than one after which nobody can sign in, or without the limit that somebody relies on."""
+    for name in (f"EVIFORGE_{word}" for word in NUMBERS):
+        chosen = os.getenv(name, "").strip()
+        if not chosen:
+            os.environ.pop(name, None)
+            continue
+        try:
+            int(chosen)
+        except ValueError:
+            raise ValueError(f"{name} has to be a whole number, not {chosen!r}") from None
 
 
 def _port() -> int:
@@ -73,6 +90,7 @@ def _folder(name: str, default: str | Path) -> Path:
 
 def load_settings() -> Settings:
     _load_dotenv()
+    _check_numbers()
 
     data_dir = _folder("EVIFORGE_DATA_DIR", "/tmp/eviforge" if _running_on_vercel() else "./.eviforge")
     return Settings(
