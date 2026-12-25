@@ -95,7 +95,7 @@ jobs:
           docker compose down --volumes
       - name: Open the sample case in the setup for a team
         run: |
-          docker compose -f docker-compose.prod.yml up --detach --wait
+          docker compose -f docker-compose.prod.yml -f .github/this-machine.yml up --detach --wait
           python3 .github/sample_case.py https://localhost "$EVIFORGE_ADMIN_USERNAME" "$EVIFORGE_ADMIN_PASSWORD"
       - name: Show what the containers said
         if: failure()
