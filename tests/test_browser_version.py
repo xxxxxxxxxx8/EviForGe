@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -220,3 +221,11 @@ def test_publishing_shows_the_name_of_the_project(tmp_path: Path) -> None:
     assert published.returncode == 0, published.stderr
     assert run("git", "--git-dir", str(there), "log", "--format=%an %ae %cn %ce", "gh-pages").stdout.split() == ["project", "project@example.org"] * 2
     assert run("git", "--git-dir", str(there), "ls-tree", "--name-only", "gh-pages").stdout.split() == [".nojekyll", "index.html"]
+
+
+def test_the_front_page_finds_its_parts() -> None:
+    """The front page borrows style, fonts and icon from the program, so a file that moves there must not go missing here."""
+    page, script = ((ROOT / "web" / name).read_text("utf-8") for name in ("index.html", "page.js"))
+    assert set(re.findall(r"find\('(\w+)'\)", script)) <= set(re.findall(r'id="(\w+)"', page))
+    parts = set(re.findall(r'(?:href|src|srcset)="program/([^"]+)"', page + (ROOT / "web/404.html").read_text("utf-8").replace("/EviForGe/", ""))) - {"licences.txt"}
+    assert parts and not [part for part in sorted(parts) if not any((folder / part).is_file() for folder in (ROOT / "web", ROOT / "src/eviforge/api"))]
