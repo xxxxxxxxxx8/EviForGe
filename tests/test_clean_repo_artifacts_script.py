@@ -51,7 +51,7 @@ def test_clean_repo_artifacts_dry_run_and_apply(tmp_path: Path) -> None:
 
     dry = _run("bash", str(script), "--root", str(repo))
     assert dry.returncode == 0, dry.stderr
-    assert "[DRY-RUN] .eviforge" in dry.stdout
+    assert ".eviforge" not in dry.stdout
     assert "[DRY-RUN] .pytest_cache" in dry.stdout
     assert "[SKIP tracked] tracked.pyc" in dry.stdout
     assert "[SKIP tracked] core" in dry.stdout
@@ -62,12 +62,11 @@ def test_clean_repo_artifacts_dry_run_and_apply(tmp_path: Path) -> None:
 
     apply = _run("bash", str(script), "--apply", "--root", str(repo))
     assert apply.returncode == 0, apply.stderr
-    assert "[DELETED] .eviforge" in apply.stdout
     assert "[DELETED] .pytest_cache" in apply.stdout
     assert "[DELETED] core.12345" in apply.stdout
 
     # Removed artifacts.
-    assert not (repo / ".eviforge").exists()
+    assert (repo / ".eviforge" / "desktop.log").exists()
     assert not (repo / ".pytest_cache").exists()
     assert not (repo / "module" / "__pycache__").exists()
     assert not (repo / "module" / "temp.pyc").exists()
