@@ -150,7 +150,7 @@ class DesktopBackend(Workspace):
             case = self._case(row)
         self._forget_lost()
         return {"case": case, "exhibits": self.exhibits(case_id), "findings": self.findings(case_id, evidence_id=evidence_id), "scale": self.scale(case_id, evidence_id),
-                "timeline": self.timeline(case_id, evidence_id=evidence_id, words=words, limit=1000), "files": self.files(case_id, evidence_id)}
+                "timeline": self.timeline(case_id, evidence_id=evidence_id, words=words, limit=1000), "files": self.files(case_id, evidence_id), "unfinished": self.unfinished(case_id, evidence_id)}
 
     def examine(self, case_id: str, evidence_ids: list[str], again: bool = False) -> int:
         """Queue every module that fits and come back at once. The work happens in a process of its own."""
@@ -158,6 +158,32 @@ class DesktopBackend(Workspace):
         if any(job["ours"] for job in jobs):
             self._begin()
         return len(jobs)
+
+    def unfinished(self, case_id: str | None = None, evidence_id: str | None = None) -> list[dict[str, Any]]:
+        """Modules that failed or could not read an exhibit, judged by the last time each of them looked at it."""
+        from eviforge.core.models import Job, JobStatus
+
+        with self.session() as db:
+            rows = db.query(Job).filter(Job.evidence_id == evidence_id if evidence_id else Job.evidence_id.is_not(None))
+            if case_id:
+                rows = rows.filter(Job.case_id == case_id)
+            latest = {(row.evidence_id, row.tool_name): self._job(row) | {"case_id": row.case_id} for row in rows.order_by(Job.created_at, Job.id)}
+            numbers = numbers_of(db, case_id) if case_id else {}
+        return [job | {"number": numbers.get(job["evidence_id"])} for job in latest.values() if job["status"] == JobStatus.FAILED or job["gap"]]
+
+    def try_again(self, case_id: str, jobs: list[dict[str, Any]]) -> None:
+        """Queue exactly these modules once more."""
+        for job in jobs:
+            self.queue(case_id, job["evidence_id"], [job["module"]])
+        self.go_on()
+
+    def exhibits(self, case_id: str) -> list[dict[str, Any]]:
+        missing = self.unfinished(case_id)
+        return [item | {"unfinished": sum(job["evidence_id"] == item["id"] for job in missing)} for item in super().exhibits(case_id)]
+
+    def cases(self) -> list[dict[str, Any]]:
+        missing = self.unfinished()
+        return [case | {"unfinished": sum(job["case_id"] == case["id"] for job in missing)} for case in super().cases()]
 
     def open_sample(self) -> dict[str, Any]:
         from eviforge.sample import open_sample
