@@ -124,7 +124,8 @@ def serve(host: str | None, port: int | None, browser: bool, tell: Callable[[str
                     code = None if os.getenv("EVIFORGE_SETUP_TOKEN") else setup_code()
                     _open(f"{settings.address}/web/setup?token={code}" if code else f"{settings.address}/web")
 
-    server = Server(uvicorn.Config(app, host=host, port=port, log_level="warning", access_log=False, timeout_graceful_shutdown=3))
+    # Without this, uvicorn believes everybody on this computer who says in X-Forwarded-For that they are somebody else.
+    server = Server(uvicorn.Config(app, host=host, port=port, proxy_headers=os.getenv("EVIFORGE_TRUST_PROXY") == "1", log_level="warning", access_log=False, timeout_graceful_shutdown=3))
     try:
         server.run()
     except KeyboardInterrupt:
