@@ -45,10 +45,13 @@ def _answer(task: Callable[[], Any]) -> tuple[Any, str | None]:
         return None, str(error) or type(error).__name__
 
 
-def _why(code: int | None) -> str:
-    if code == -signal.SIGKILL:
+def why(code: int | None) -> str:
+    how = signal.Signals(-code).name if code and code < 0 else f"code {code}"
+    if how in {"SIGINT", "SIGTERM"}:
+        return "Somebody stopped this. Start it again."
+    if how == "SIGKILL":
         return "The computer stopped this, probably because it ran out of memory."
-    return f"This file made the module crash ({signal.Signals(-code).name if code and code < 0 else f'code {code}'})."
+    return f"This file made the module crash ({how})."
 
 
 def work(tasks: list[Callable[[], Any]], before: Callable[[], None] = lambda: None) -> Iterator[tuple[int, Any, str | None]]:
@@ -79,7 +82,7 @@ def work(tasks: list[Callable[[], Any]], before: Callable[[], None] = lambda: No
                 number, child = busy.pop(pipe)
                 pipe.close()
                 child.join()
-                yield number, *(answer or (None, _why(child.exitcode)))
+                yield number, *(answer or (None, why(child.exitcode)))
     finally:
         for _, child in busy.values():
             child.kill()
