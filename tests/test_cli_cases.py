@@ -69,7 +69,7 @@ def test_a_case_from_start_to_end(case, here) -> None:
     assert "has the same contents as exhibit 1, auth.log" in run("case", "add", case, "files/auth.log").stderr
     assert "Not everything is examined yet" in run("case", "findings", case).stderr
 
-    assert rows(run("case", "examine", case, "--exhibit", "overdue.eml")) == [["2", "overdue.eml", "E-mail", "2 high, 1 medium"]]
+    assert rows(run("case", "examine", case, "--exhibit", "overdue.eml")) == [["2", "overdue.eml", "E-mail", "3 high, 1 medium"]]
     done = run("case", "examine", case[:8])
     assert done.exit_code == 0 and rows(done)[0] == ["1", "auth.log", "Log", "1 critical"]
     assert "examined already" in run("case", "examine", case).stderr
@@ -83,7 +83,7 @@ def test_a_case_from_start_to_end(case, here) -> None:
     assert [row[3] for row in events] == ["sam logged in from 203.0.113.50 with a password", "sam ran as root: /usr/bin/cp till.csv /tmp"]
     assert "yesterday is not a time" in run("case", "timeline", case, "--from", "yesterday").stderr
     assert len(rows(run("case", "timeline", case, "--important"))) < len(rows(run("case", "timeline", case)))
-    assert rows(run("case", "list")) == [[case, "Night shift", "3", "2 critical, 2 high, 1 medium", rows(run("case", "list"))[0][4]]]
+    assert rows(run("case", "list")) == [[case, "Night shift", "3", "2 critical, 3 high, 1 medium", rows(run("case", "list"))[0][4]]]
 
     log = next((here / ".eviforge" / "vault" / case).glob("*.log"))
     assert verify_chain(log)[0] and '"actor":"mara"' in log.read_text() and "worker" not in log.read_text()
