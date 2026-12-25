@@ -58,7 +58,7 @@ from eviforge.core import auth as accounts, jobs  # noqa: E402
 accounts.pwd_context = CryptContext(['plaintext'])
 auth.ACCESS_TOKEN_EXPIRE_MINUTES = 7 * 24 * 60
 cases.execute_job_inline = lambda job, **options: jobs.execute_job_inline(job, async_mode=False)
-client = httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=SERVER)
+client = httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=SERVER, headers={'X-EviForge': '1'})
 prefix = ''
 
 
