@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -35,7 +36,9 @@ def test_dotenv_bootstraps_admin_login(tmp_path: Path, monkeypatch) -> None:
         "EVIFORGE_ADMIN_USERNAME",
         "EVIFORGE_ADMIN_PASSWORD",
     ]:
-        monkeypatch.delenv(key, raising=False)
+        # Set and removed again, so that pytest also takes back what the file sets.
+        monkeypatch.setenv(key, "")
+        monkeypatch.delenv(key)
     monkeypatch.chdir(tmp_path)
 
     app = create_app()
@@ -52,3 +55,7 @@ def test_dotenv_bootstraps_admin_login(tmp_path: Path, monkeypatch) -> None:
         r = client.get("/web/admin")
         assert r.status_code == 200
         assert "<h1>Settings</h1>" in r.text
+
+
+def test_nothing_of_that_is_left_for_the_next_test() -> None:
+    assert "EVIFORGE_VAULT_DIR" not in os.environ and "EVIFORGE_REDIS_URL" not in os.environ
