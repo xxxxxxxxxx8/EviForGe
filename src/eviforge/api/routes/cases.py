@@ -10,9 +10,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 
 from eviforge import sample
-from eviforge.api.deps import Admin, Db, Editor, TheCase, TheEvidence, note_down
+from eviforge.api.deps import Admin, Db, Editor, TheCase, TheEvidence, must_be_open, note_down
 from eviforge.config import load_settings
-from eviforge.core.auth import ack_dependency, get_current_active_user
+from eviforge.core.auth import User, ack_dependency, get_current_active_user, require_roles
 from eviforge.core.db import utcnow
 from eviforge.core.jobs import enqueue_job, execute_job_inline
 from eviforge.core.models import (
@@ -89,7 +89,9 @@ def get_case(case: TheCase):
 
 
 @router.patch("/{case_id}")
-def change_case(request: Request, case: TheCase, change: CaseChange, db: Db, user: Editor):
+def change_case(request: Request, case: TheCase, change: CaseChange, db: Db, user: User = Depends(require_roles("admin", "analyst"))):
+    if change.closed is not False:
+        must_be_open(case)
     told: dict[str, Any] = {}
     if change.name is not None:
         case.name = told["name"] = _clean(change.name)

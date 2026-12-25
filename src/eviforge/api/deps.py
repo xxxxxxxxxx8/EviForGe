@@ -24,7 +24,21 @@ def open_db() -> Iterator[Session]:
 
 
 Db = Annotated[Session, Depends(open_db)]
-Editor = Annotated[User, Depends(require_roles("admin", "analyst"))]
+
+
+def must_be_open(case: Case | None) -> None:
+    if case and case.closed_at:
+        raise HTTPException(409, "This case is closed. Open it again before you change something in it")
+
+
+def find_editor(request: Request, db: Db, user: User = Depends(require_roles("admin", "analyst"))) -> User:
+    """Somebody who may work on cases. A closed case can still be read and exported, but it stays as it is until somebody opens it again."""
+    if request.method != "GET" and "case_id" in request.path_params:
+        must_be_open(db.get(Case, request.path_params["case_id"]))
+    return user
+
+
+Editor = Annotated[User, Depends(find_editor)]
 Admin = Annotated[User, Depends(require_roles("admin"))]
 
 
