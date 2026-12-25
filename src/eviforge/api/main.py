@@ -14,6 +14,7 @@ from eviforge.core.auth import ensure_bootstrap_admin
 from eviforge.core.db import create_session_factory
 from eviforge.core.jobs import resume
 from eviforge.core.models import User
+from eviforge.core.removal import finish_removals
 
 
 @asynccontextmanager
@@ -21,6 +22,7 @@ async def lifespan(app: FastAPI):
     with create_session_factory(load_settings().database_url)() as session:
         ensure_bootstrap_admin(session)
         app.state.setup_required = session.query(User).count() == 0
+        finish_removals(session, load_settings())
     resume()
     yield
 
