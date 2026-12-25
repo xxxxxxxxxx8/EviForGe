@@ -5,8 +5,10 @@ import hashlib
 import mailbox
 import re
 from collections.abc import Iterator
-from email import policy
-from email.message import EmailMessage
+from email.errors import HeaderParseError
+from email.header import decode_header, make_header
+from email.message import Message
+from email.parser import BytesHeaderParser
 from email.utils import getaddresses, parsedate_to_datetime
 from html.parser import HTMLParser
 from pathlib import Path
@@ -19,6 +21,8 @@ from eviforge.modules.values import EMAIL, IPV4, TRAILING, URL, host_of, is_ip
 
 SWAPS = str.maketrans("013457", "oleast")
 CONTAINERS = {".zip", ".rar", ".7z", ".iso", ".img", ".html", ".htm"}
+# The address stands in angle brackets. Everything in front of it is a name that the sender chose, even when it looks like an address.
+PERSON = re.compile(r'((?:"(?:[^"\\]|\\.)*"|=\?[^?]*\?[bq]\?[^?]*\?=|[^<"])*+)<([^<>]*)>', re.I)
 
 
 class Links(HTMLParser):
@@ -75,31 +79,54 @@ def looks_like(domain: str) -> str | None:
     return domain.replace(name, plain, 1) if inside and plain != name else None
 
 
-def messages(path: Path, kind: Kind, limit: int) -> Iterator[EmailMessage]:
+def parse(data: bytes) -> Message:
+    """Without the newer policy of the email package: a header full of brackets crashes it, and a long one keeps it busy for hours."""
+    try:
+        return email.message_from_bytes(data)
+    except RecursionError:
+        return BytesHeaderParser().parsebytes(data)
+
+
+def messages(path: Path, kind: Kind, limit: int) -> Iterator[Message]:
     if kind.name == "Mailbox":
         box = mailbox.mbox(str(path), create=False)
         try:
             for number, key in enumerate(box.iterkeys()):
                 if number >= limit:
                     return
-                yield email.message_from_bytes(box.get_bytes(key), policy=policy.default)
+                yield parse(box.get_bytes(key))
         finally:
             box.close()
     else:
-        with path.open("rb") as file:
-            yield email.message_from_binary_file(file, policy=policy.default)
+        yield parse(path.read_bytes())
 
 
-def header(message: EmailMessage, name: str) -> str:
-    """A header as text. Damaged headers come back raw instead of raising."""
+def header(message: Message, name: str) -> str:
+    return decoded(next(iter(all_headers(message, name)), ""))
+
+
+def all_headers(message: Message, name: str) -> list[str]:
+    return [" ".join(str(value).split()).encode("utf-8", "surrogateescape").decode("utf-8", "replace") for key, value in message.raw_items() if key.lower() == name.lower()]
+
+
+def decoded(text: str) -> str:
+    """A header line without its encoding. Very long ones stay as they are, because decoding them can take minutes."""
     try:
-        return str(message.get(name) or "")
-    except Exception:
-        return next((str(value) for key, value in message.raw_items() if key.lower() == name.lower()), "")
+        return str(make_header(decode_header(text))) if "=?" in text and len(text) < 4000 else text
+    except (HeaderParseError, LookupError, ValueError):
+        return text
 
 
-def all_headers(message: EmailMessage, name: str) -> list[str]:
-    return [" ".join(str(value).split()) for key, value in message.raw_items() if key.lower() == name.lower()]
+def people(message: Message, name: str) -> list[tuple[str, str]]:
+    """Everybody in a line like From, as (name, address)."""
+    found = []
+    for line in all_headers(message, name):
+        named, at = [], 0
+        while match := PERSON.match(line, at):
+            named.append((decoded(match[1].strip(" ,").strip('"')).strip(), match[2].rsplit(":", 1)[-1].strip()))
+            at = match.end()
+        found += named or [(name, address or name) for name, address in getaddresses([decoded(line)[:10_000]]) if name or address]
+    return found
 
 
 def when(text: str) -> str | None:
@@ -109,15 +136,22 @@ def when(text: str) -> str | None:
         return None
 
 
-def bodies(message: EmailMessage) -> tuple[str, list[dict[str, str]]]:
+def text_in(part: Message) -> str:
+    data = part.get_payload(decode=True) or b""
+    for page in (part.get_content_charset("utf-8"), "utf-8"):
+        try:
+            return data.decode(page)
+        except (LookupError, ValueError):
+            continue
+    return data.decode("latin-1")
+
+
+def bodies(message: Message) -> tuple[str, list[dict[str, str]]]:
     plain, links = [], []
     for part in message.walk():
         if part.get_content_maintype() != "text" or part.get_filename():
             continue
-        try:
-            text = part.get_content()
-        except (LookupError, UnicodeError, KeyError, ValueError):
-            text = (part.get_payload(decode=True) or b"").decode("latin-1")
+        text = text_in(part)
         if part.get_content_subtype() == "html":
             page = Links()
             page.feed(text)
@@ -131,10 +165,10 @@ def bodies(message: EmailMessage) -> tuple[str, list[dict[str, str]]]:
     return "\n\n".join(dict.fromkeys(plain)), list(unique.values())
 
 
-def attachments(message: EmailMessage, out: Path, number: int) -> list[dict[str, Any]]:
+def attachments(message: Message, out: Path, number: int) -> list[dict[str, Any]]:
     found = []
     for part in message.walk():
-        name = part.get_filename()
+        name = decoded(part.get_filename() or "")
         if part.is_multipart() or not (name or part.get_content_disposition() == "attachment"):
             continue
         data = part.get_payload(decode=True) or b""
@@ -146,13 +180,18 @@ def attachments(message: EmailMessage, out: Path, number: int) -> list[dict[str,
     return found
 
 
-def judge(mail: dict[str, Any], message: EmailMessage) -> list[dict[str, Any]]:
+def judge(mail: dict[str, Any], message: Message) -> list[dict[str, Any]]:
     title, found = short(mail["subject"] or "a mail without a subject", 60), []
     sent = {"time": mail["date"]}
 
     def say(text: str, severity: str, why: str, where: str | None = None) -> None:
         found.append(finding(text, severity, why, where=where or title, **sent))
 
+    if message.get_content_maintype() == "multipart" and not message.is_multipart():
+        say("The parts of a mail cannot be told apart", "medium", f"“{title}” says that it has several parts, but they are damaged or lie inside each other hundreds of times. Filters give up on such a mail, so look at it yourself.")
+    others = [address for _, address in people(message, "From") if address != mail["from_address"]]
+    if others:
+        say("A mail names more than one sender", "medium", f"Mail programs show only one of them. Besides {mail['from_address']} the mail “{title}” names {others[0]}.", others[0])
     sender = domain_of(mail["from_address"])
     copy = looks_like(sender)
     if copy:
@@ -200,19 +239,19 @@ class EmailModule(FileModule):
             raise Skip("Not a mail or a mailbox")
         mails, findings, events = [], [], []
         for number, message in enumerate(messages(path, kind, max_messages)):
-            name, address = (getaddresses([header(message, "From")]) or [("", "")])[0]
+            name, address = (people(message, "From") or [("", "")])[0]
             text, links = bodies(message)
             hops = [{"text": short(hop, 300), "time": when(hop), "ip": next(iter(IPV4.findall(hop)), None)} for hop in reversed(all_headers(message, "Received"))]
-            reply = getaddresses([header(message, "Reply-To")])
+            reply = people(message, "Reply-To")
             mail = {
-                "subject": header(message, "Subject"), "from": header(message, "From"), "from_name": name, "from_address": address or name,
+                "subject": header(message, "Subject"), "from": header(message, "From"), "from_name": name, "from_address": address,
                 "to": header(message, "To"), "cc": header(message, "Cc"), "reply_to": reply[0][1] if reply else "",
                 "date": when(header(message, "Date")), "message_id": header(message, "Message-ID"), "program": header(message, "X-Mailer") or header(message, "User-Agent"),
                 "text": text[:20_000], "links": links[:200], "hops": hops, "attachments": attachments(message, out, number),
             }
             mails.append(mail)
             findings += judge(mail, message)
-            events.append(event(mail["date"], f"Mail from {mail['from_address']}: {short(mail['subject'] or 'no subject', 80)}", "mail"))
+            events.append(event(mail["date"], f"Mail from {mail['from_address'] or 'an unknown sender'}: {short(mail['subject'] or 'no subject', 80)}", "mail"))
         if not mails:
             raise Skip("The mailbox is empty")
         attached = sum(len(mail["attachments"]) for mail in mails)
