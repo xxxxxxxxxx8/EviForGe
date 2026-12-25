@@ -30,7 +30,7 @@ A finding that is wrong or missing is an ordinary bug. [Open an issue](https://g
 ## What it does not protect you from
 
 - **Whoever controls the computer controls the cases.** Evidence and results are not encrypted. If that matters, use an encrypted disk.
-- **The custody log proves less than it seems to.** The [README](README.md#custody) explains it.
+- **The custody log proves less than it seems to.** The check notices a single changed entry. It does not notice when somebody cuts off the last entries or writes the whole log anew. So write down the last hash somewhere else.
 - **Everyone who can sign in sees every case.** Accounts differ in what they may do, not in which cases they see. Two teams that must not see each other need two installations.
 - **Tika sees the whole file.** If you set `EVIFORGE_TIKA_URL`, documents are sent to that address. Point it only at a server of your own.
 - **The readers can have holes too.** Some formats are read by other people's packages, and parts of those are written in C. For evidence that you expect to fight back, use the containers. They run without root, with a read-only system, and in the setup for a team the worker has no way to the internet.

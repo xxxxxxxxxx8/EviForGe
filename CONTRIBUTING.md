@@ -83,7 +83,7 @@ def test_a_shopping_list_is_no_hosts_file(tmp_path):
         HostsModule().look(tmp_path / "list.txt", tmp_path / "out")
 ```
 
-**4. Add a line to the table in `README.md`.** A test compares the table with the modules.
+**4. Add a line to the table in `README.md`.**
 
 What `look` returns becomes the result file of the exhibit. Three keys mean something everywhere: `summary` is one sentence, `findings` come from `finding()`, and `events` for the timeline come from `event()`. Everything else is yours. EviForge picks addresses, domains and hashes out of it by itself and compares them between exhibits.
 
