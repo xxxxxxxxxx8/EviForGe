@@ -37,7 +37,9 @@ def window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     window = MainWindow(backend)
     window.show()
     yield app, window
+    window.leaving = True
     window.close()
+    window.finish()
 
 
 def test_the_sample_is_examined_while_the_window_keeps_moving(window) -> None:

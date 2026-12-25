@@ -1,7 +1,9 @@
 """The window: all cases, or one case with its exhibits, a time scale, findings, timeline and files."""
 from __future__ import annotations
 
+import ctypes
 import threading
+import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -27,6 +29,7 @@ class Errands(QObject):
 
     def __init__(self, parent: QObject) -> None:
         super().__init__(parent)
+        self.under_way: list[threading.Thread] = []
         self.arrived.connect(self._arrive)
 
     def ask(self, question: Callable[[], Any], then: Callable[[Any], None] = lambda answer: None) -> None:
@@ -35,9 +38,23 @@ class Errands(QObject):
                 answer, error = question(), None
             except Exception as problem:
                 answer, error = None, problem
+            except SystemExit:
+                return
             self.arrived.emit((then, answer, error))
 
-        threading.Thread(target=run, daemon=True).start()
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        self.under_way = [*(other for other in self.under_way if other.is_alive()), thread]
+
+    def stop(self, patience: float = 2) -> None:
+        """Short errands finish. Long ones are interrupted where they are, and whoever does the work cleans up on the way out."""
+        end = time.monotonic() + patience
+        for thread in self.under_way:
+            thread.join(max(0, end - time.monotonic()))
+        for thread in self.under_way:
+            if thread.is_alive():
+                ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.ident), ctypes.py_object(SystemExit))
+                thread.join(60)
 
     @Slot(object)
     def _arrive(self, packed: tuple) -> None:
@@ -170,7 +187,7 @@ def emptied(layout) -> None:
 class MainWindow(QMainWindow):
     def __init__(self, backend: DesktopBackend) -> None:
         super().__init__()
-        self.backend, self.case, self.evidence, self.shown = backend, None, None, {}
+        self.backend, self.case, self.evidence, self.shown, self.leaving = backend, None, None, {}, False
         self.errands = Errands(self)
         self.errands.trouble.connect(self.tell_trouble)
         self.setWindowTitle("EviForge")
@@ -467,6 +484,23 @@ class MainWindow(QMainWindow):
             target, _ = QFileDialog.getSaveFileName(self, "Save a copy", Path(source).name)
             if target:
                 self.errands.ask(lambda: self.backend.save_copy(source, target), lambda _: self.status.setText(f"Saved as {target}"))
+
+    # The end
+
+    def closeEvent(self, event) -> None:
+        if (losses := self.backend.losses()) and not self.leaving:
+            asked = QMessageBox(QMessageBox.Icon.Question, "Close EviForge?", " ".join(losses), QMessageBox.StandardButton.NoButton, self)
+            close = asked.addButton("Close anyway", QMessageBox.ButtonRole.DestructiveRole)
+            asked.setDefaultButton(asked.addButton("Keep working", QMessageBox.ButtonRole.RejectRole))
+            asked.exec()
+            if asked.clickedButton() is not close:
+                event.ignore()
+
+    def finish(self) -> None:
+        """Called when the window is gone, and before the program ends."""
+        self.clock.stop()
+        self.errands.stop()
+        self.backend.stop()
 
     def tell_trouble(self, text: str) -> None:
         self.refresh()
