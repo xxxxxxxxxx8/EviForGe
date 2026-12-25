@@ -25,6 +25,7 @@ from eviforge.core.custody import append_entry
 from eviforge.core.db import create_session_factory, get_setting, set_setting, utcnow
 from eviforge.core.models import AuditLog, Case, Event, Evidence, Finding, FindingSeverity, FindingStatus, Job, JobStatus
 from eviforge.core.problem import Problem
+from eviforge.core.running import close_lost, give_up
 from eviforge.modules.base import moment
 from eviforge.modules.kinds import recognise
 from eviforge.modules.reports import LEVELS
@@ -157,6 +158,7 @@ class Workspace:
     # Exhibits
 
     def exhibits(self, case_id: str) -> list[dict[str, Any]]:
+        close_lost()
         with self.session() as db:
             levels: dict[str, Counter] = defaultdict(Counter)
             for row in db.query(Finding).filter(Finding.case_id == case_id, Finding.status != FindingStatus.CLOSED):
@@ -213,6 +215,7 @@ class Workspace:
         """The modules that fit this exhibit and have not finished with it yet."""
         from eviforge.worker import plan
 
+        close_lost()
         with self.session() as db:
             row = db.get(Evidence, evidence_id)
             copy = self.settings.vault_dir / row.path
@@ -257,6 +260,7 @@ class Workspace:
                     finish([ours[number]], problem)
             # What is left was given to Redis, or the worker of a running server was faster.
             while left := [job for job in jobs if job["id"] not in done]:
+                close_lost()
                 finish(left)
                 time.sleep(0.5 if len(done) < len(jobs) else 0)
         except BaseException:
@@ -271,9 +275,8 @@ class Workspace:
         with self.session() as db:
             rows = {row.id: row for row in db.query(Job).filter(Job.id.in_([job["id"] for job in jobs]))}
             for row in rows.values():
-                if problem and row.status in BUSY:
-                    row.status, row.error_message, row.completed_at = JobStatus.FAILED, problem, utcnow()
-            db.commit()
+                if problem:
+                    give_up(db, self.settings, row, problem)
             gone = {"status": JobStatus.FAILED, "skipped": False, "summary": None, "gap": None, "error": "Somebody deleted this job.", "findings": 0, "output_files": []}
             return [job | (self._job(rows[job["id"]]) if job["id"] in rows else gone) for job in jobs]
 
@@ -288,11 +291,11 @@ class Workspace:
     def _give_up(self, jobs: list[dict[str, Any]]) -> None:
         """After Ctrl+C nobody works on these any more. What had not begun is taken back, so that examining goes on there later."""
         with self.session() as db:
-            for row in db.query(Job).filter(Job.id.in_([job["id"] for job in jobs]), Job.status.in_(BUSY)):
+            for row in db.query(Job).filter(Job.id.in_([job["id"] for job in jobs]), Job.status.in_(BUSY)).all():
                 if row.status == JobStatus.PENDING:
                     db.delete(row)
                 else:
-                    row.status, row.error_message, row.completed_at = JobStatus.FAILED, "Somebody stopped this. Start it again.", utcnow()
+                    give_up(db, self.settings, row, "Somebody stopped this. Start it again.")
             db.commit()
 
     def results(self, evidence_id: str) -> list[dict[str, Any]]:

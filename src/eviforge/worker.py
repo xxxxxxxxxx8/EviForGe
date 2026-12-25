@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import update
 
 from eviforge.config import Settings, load_settings
+from eviforge.core import running
 from eviforge.core.db import create_session_factory, utcnow
 from eviforge.core.models import Job, JobStatus
 from eviforge.core.sanitize import sanitize_text
@@ -112,8 +113,16 @@ def execute_module_task(job_id: str) -> dict[str, Any]:
     settings = load_settings()
     open_session = create_session_factory(settings.database_url)
     with open_session() as session:
-        if not session.get(Job, job_id):
-            raise ValueError(f"There is no job {job_id}")
+        job = session.get(Job, job_id)
+    if not job:
+        # Its case was deleted while it waited.
+        return {"job_id": job_id, "status": "gone"}
+    with running.at_work(settings, job) as free:
+        return {"job_id": job_id, "status": "taken"} if free is False else _examine(settings, open_session, job_id)
+
+
+def _examine(settings: Settings, open_session, job_id: str) -> dict[str, Any]:
+    with open_session() as session:
         if not _claim(session, job_id):
             return {"job_id": job_id, "status": "taken"}
         job = session.get(Job, job_id, populate_existing=True)
@@ -144,6 +153,9 @@ def _finish(settings: Settings, open_session, job_id, case_id, evidence_id, name
 
     files = _output_files(result, settings.vault_dir / case_id / "artifacts")
     with open_session() as session:
+        if session.query(Job.status).filter_by(id=job_id).scalar() != JobStatus.RUNNING:
+            # Somebody gave the job up in the meantime. What was said about it stays as it is.
+            return {"job_id": job_id, "status": "gone"}
         if not problem and result.get("status") != "skipped":
             try:
                 remember(session, case_id, evidence_id, name, result.get("output_file"))
@@ -164,6 +176,19 @@ def _finish(settings: Settings, open_session, job_id, case_id, evidence_id, name
     append_entry(settings.vault_dir / case_id / "chain_of_custody.log", actor=actor, action="job.failed" if problem else "job.complete",
                  details={**what, "error": problem} if problem else {**what, "status": "SKIPPED" if result.get("status") == "skipped" else "COMPLETED", "output_files": files})
     return {"job_id": job_id, "status": JobStatus.FAILED if problem else JobStatus.COMPLETED, "output_files": files, "preview": preview}
+
+
+def _lost(task, _process, status: int | None, _usage) -> None:
+    """Redis tells us that the process of a job crashed or was killed."""
+    from eviforge.core.crew import why
+
+    settings = load_settings()
+    open_session = create_session_factory(settings.database_url)
+    with open_session() as session:
+        if job := session.get(Job, task.args[0]):
+            running.give_up(session, settings, job, why(os.waitstatus_to_exitcode(status) if status else status))
+    # The next job is a fork of this process, and an open connection must not go along.
+    open_session.kw["bind"].dispose()
 
 
 def run_waiting() -> int:
@@ -190,7 +215,7 @@ def main() -> None:
     from rq import Queue, Worker
 
     connection = Redis.from_url(load_settings().redis_url)
-    Worker([Queue("default", connection=connection)], connection=connection).work(with_scheduler=False)
+    Worker([Queue("default", connection=connection)], connection=connection, work_horse_killed_handler=_lost).work(with_scheduler=False)
 
 
 if __name__ == "__main__":

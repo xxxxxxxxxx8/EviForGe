@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from eviforge.api.routes import admin, artifacts, auth, cases, evidence, finding
 from eviforge.config import load_settings
 from eviforge.core.auth import ensure_bootstrap_admin
 from eviforge.core.db import create_session_factory
-from eviforge.core.jobs import resume
+from eviforge.core.jobs import resume, watch
 from eviforge.core.models import User
 
 
@@ -22,7 +23,9 @@ async def lifespan(app: FastAPI):
         ensure_bootstrap_admin(session)
         app.state.setup_required = session.query(User).count() == 0
     resume()
+    watching = asyncio.create_task(watch())
     yield
+    watching.cancel()
 
 
 def create_app() -> FastAPI:
