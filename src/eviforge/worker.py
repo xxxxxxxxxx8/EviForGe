@@ -179,12 +179,26 @@ def run_waiting() -> int:
         done += 1
 
 
+def _ask_redis() -> None:
+    """Say in one sentence what is missing. Otherwise a library says it in a hundred lines."""
+    from redis import Redis
+
+    address = load_settings().redis_url
+    if not address:
+        sys.exit("This worker gets its jobs from Redis. Set EVIFORGE_REDIS_URL, for example to redis://localhost:6379/0. Without Redis the server runs the jobs itself and needs no worker")
+    try:
+        Redis.from_url(address, socket_connect_timeout=5, socket_timeout=5).ping()
+    except Exception as error:
+        sys.exit(f"The worker cannot reach Redis: {error}. Start Redis or correct EVIFORGE_REDIS_URL")
+
+
 def main() -> None:
     _limit_memory()
     ensure_modules_registered()
     if "--waiting" in sys.argv[1:]:
         run_waiting()
         return
+    _ask_redis()
 
     from redis import Redis
     from rq import Queue, Worker
@@ -194,4 +208,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # Ctrl+C in the terminal of the server gets here too. There is nothing to tidy up, so just go.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     main()
