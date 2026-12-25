@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from eviforge import __version__
 from eviforge.api.guard import Guard
-from eviforge.api.routes import admin, artifacts, auth, cases, evidence, findings, health, iocs, jobs, modules, osint, pages, root, tools
+from eviforge.api.routes import admin, artifacts, auth, cases, evidence, findings, health, iocs, jobs, modules, osint, pages, reference, root, tools
 from eviforge.config import load_settings
 from eviforge.core import private
 from eviforge.core.auth import ensure_bootstrap_admin
@@ -28,9 +28,9 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="EviForge", version=__version__, lifespan=lifespan, docs_url="/api/docs", redoc_url="/api/redoc", openapi_url="/api/openapi.json")
+    app = FastAPI(title="EviForge", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
     app.include_router(root.router)
-    for router in (health.router, auth.router, admin.router, findings.router, artifacts.router, iocs.router, osint.router, modules.router):
+    for router in (health.router, auth.router, admin.router, findings.router, artifacts.router, iocs.router, osint.router, modules.router, reference.router):
         app.include_router(router, prefix="/api")
     app.include_router(cases.router, prefix="/api/cases", tags=["cases"])
     app.include_router(evidence.router, prefix="/api/cases", tags=["evidence"])

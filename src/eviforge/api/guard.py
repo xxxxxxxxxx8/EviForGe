@@ -62,7 +62,7 @@ class Guard:
                 headers.setdefault("X-Content-Type-Options", "nosniff")
                 headers.setdefault("Referrer-Policy", "same-origin")
                 headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-                if scope["path"].startswith("/web"):
+                if scope["path"].startswith(("/web", "/api/docs")):
                     headers.setdefault("Content-Security-Policy", PAGES)
                 if scope["path"].startswith("/static"):
                     headers.setdefault("Cache-Control", "no-cache")
