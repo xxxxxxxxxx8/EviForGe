@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -15,8 +14,9 @@ from eviforge.config import load_settings
 from eviforge.core.auth import User, ack_dependency, get_current_active_user, require_roles
 from eviforge.core.db import utcnow
 from eviforge.core.jobs import enqueue_job, execute_job_inline
-from eviforge.core.models import (
-    IOC, Case, ChainOfCustody, Entity, Event, Evidence, Finding, FindingStatus, IOCMatch, Job, JobStatus, Note, OSINTAction)
+from eviforge.core.models import Case, Evidence, Finding, FindingStatus, Job, JobStatus
+from eviforge.core.problem import Problem
+from eviforge.core.removal import remove_case
 from eviforge.modules.kinds import recognise
 from eviforge.worker import MODULE_REGISTRY, ensure_modules_registered, plan
 
@@ -111,19 +111,13 @@ def delete_case(request: Request, case: TheCase, sure: CaseDelete, db: Db, user:
     """Remove a case with all its evidence. The name has to be typed again, because nothing brings it back."""
     if sure.name != case.name:
         raise HTTPException(400, "The name does not match, so nothing was deleted")
-    if db.query(Job).filter(Job.case_id == case.id, Job.status == JobStatus.RUNNING).count():
-        raise HTTPException(409, "A module is still working on this case. Wait until it is done")
     number, name = case.id, case.name
-    for table in (IOCMatch, Entity, IOC, Finding, Event, Note, OSINTAction, Job, ChainOfCustody, Evidence):
-        db.query(table).filter_by(case_id=number).delete()
-    db.delete(case)
-    db.commit()
-    folder = load_settings().vault_dir / number
-    for file in (folder / "evidence").glob("*/*"):
-        file.chmod(0o600)
-    shutil.rmtree(folder, ignore_errors=True)
+    try:
+        gone = remove_case(db, load_settings(), case)
+    except Problem as problem:
+        raise HTTPException(409, str(problem)) from None
     note_down(db, request, user, "case.delete", case_id=number, name=name)
-    return {"deleted": number, "left_over": folder.exists()}
+    return {"deleted": number, "left_over": not gone}
 
 
 @router.get("/{case_id}/jobs")
