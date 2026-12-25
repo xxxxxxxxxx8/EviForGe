@@ -62,21 +62,34 @@ class TooSlow(Exception):
     pass
 
 
+class _Stop(BaseException):
+    """What the alarm raises. Modules forgive a damaged page or record with "except Exception", and this must not be forgiven."""
+
+
+# Some libraries catch even that, so the alarm rings again after so many seconds.
+AGAIN = 5
+
+
 @contextmanager
 def _time_limit(seconds: int) -> Iterator[None]:
-    if not hasattr(signal, "SIGALRM") or threading.current_thread() is not threading.main_thread():
+    if not hasattr(signal, "setitimer") or sys.platform == "emscripten" or threading.current_thread() is not threading.main_thread():
         yield
         return
 
     def stop(_number, _frame):
-        raise TooSlow(f"Stopped after {seconds // 60} minutes. EVIFORGE_JOB_TIMEOUT_SECONDS sets the limit.")
+        raise _Stop
 
     before = signal.signal(signal.SIGALRM, stop)
-    signal.alarm(seconds)
+    signal.setitimer(signal.ITIMER_REAL, max(0, seconds), AGAIN)
     try:
-        yield
+        try:
+            yield
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+    except _Stop:
+        limit = f"{seconds // 60} minutes" if seconds >= 120 else f"{seconds} seconds"
+        raise TooSlow(f"Stopped after {limit}. EVIFORGE_JOB_TIMEOUT_SECONDS sets the limit.") from None
     finally:
-        signal.alarm(0)
         signal.signal(signal.SIGALRM, before)
 
 
