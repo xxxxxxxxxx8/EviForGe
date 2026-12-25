@@ -4,7 +4,7 @@ export const id = find('case').dataset.id;
 export const TABS = ['findings', 'timeline', 'links', 'files', 'watchlist', 'custody'];
 
 /** What the page shows right now. It also stands in the address, so a view can be bookmarked and the back button works. */
-export const here = { tab: 'findings', exhibit: null, from: null, to: null, q: '', file: null, exhibits: [] };
+export const here = { tab: 'findings', exhibit: null, from: null, to: null, q: '', file: null, exhibits: [], unfinished: new Set() };
 
 export const ask = (path, options) => api(`/cases/${id}${path}`, options);
 
@@ -18,6 +18,12 @@ export function know(path) {
   facts.set(path, { time: Date.now(), answer: asked });
   asked.catch(() => facts.delete(path));
   return asked;
+}
+
+/** Modules whose latest try ended without a result. */
+export async function failures() {
+  const latest = new Map((await know('/jobs')).toReversed().map(job => [`${job.evidence_id} ${job.module}`, job]));
+  return [...latest.values()].filter(({ status }) => status === 'FAILED');
 }
 
 export const chosen = () => here.exhibits.find(({ number }) => number === here.exhibit);

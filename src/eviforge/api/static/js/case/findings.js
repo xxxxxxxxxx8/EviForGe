@@ -1,5 +1,5 @@
 import { LEVELS, busy, capital, clock, count, find, fill, formWindow, level, make, marker, mayEdit, nothing, say } from '../base.js';
-import { ask, chosen, forget, here, inside, know, look, move } from './here.js';
+import { ask, chosen, failures, forget, here, inside, know, look, move } from './here.js';
 
 const STEP = 50;
 const SHOWN = { kept: 'All but the dismissed', open: 'Not judged yet', confirmed: 'Confirmed', dismissed: 'Dismissed' };
@@ -93,7 +93,7 @@ function group(name, items, judged) {
 }
 
 export async function show(stage, changed) {
-  const all = await current();
+  const [all, failed] = [await current(), (await failures()).filter(({ evidence_id }) => !here.exhibit || evidence_id === chosen()?.id)];
   const groups = make('div'), pick = make('select', { id: 'shown', 'aria-label': 'Which findings', data: { key: 'shown' }, onchange: ({ target }) => { shown = target.value; draw(); } });
   const names = () => fill(pick, Object.entries(SHOWN).map(([value, text]) => make('option', { value, selected: value === shown }, `${text} (${all.filter(fits[value]).length})`)));
   const nextTo = node => node.nextElementSibling ?? node.previousElementSibling ?? node.closest('.group')?.nextElementSibling?.querySelector('.finding') ?? find('panel');
@@ -125,6 +125,7 @@ export async function show(stage, changed) {
     if (all.length) return nothing(shown === 'open' ? 'Everything is judged' : 'None of these', shown === 'open' ? 'You have confirmed or dismissed every finding here.' : 'The list above shows how many there are of each kind.');
     if (here.from) return nothing('No finding in this time', 'Events without a finding stand on the timeline.', make('button', { type: 'button', onclick: () => move({ tab: 'timeline' }) }, 'Open the timeline'));
     if (here.exhibits.some(item => item.running && (!here.exhibit || item.number === here.exhibit))) return nothing('Nothing found so far', 'The modules are still at work. What they find shows up here by itself.');
+    if (failed.length) return nothing('Not everything could be examined', `${count(failed.length, 'module')} did not finish, so an empty list says little here. ${here.exhibit ? 'The card of the exhibit' : 'The card of the case'} says which.`);
     if (here.exhibits.some(item => item.examined && (!here.exhibit || item.number === here.exhibit))) return nothing('Nothing suspicious', 'No rule found anything here. That is no proof that nothing happened, so look at the timeline and the files too.');
     if (!here.exhibits.length) return nothing('No evidence yet', mayEdit ? 'Drop files anywhere on this page: a disk image, a mail, a log, a capture, a registry hive. EviForge examines them at once.' : 'Nobody has added a file to this case.');
     return nothing('Not examined yet', mayEdit ? 'Examine the evidence, and what EviForge finds shows up here.' : 'Nobody has examined the evidence yet.');
