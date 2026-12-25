@@ -65,7 +65,21 @@ def worst(item: dict[str, Any]) -> tuple[str, str]:
     if item["running"]:
         return f"{count(item['running'], 'module')} to go", "pencil"
     level = next((name for name in LEVELS if item["levels"].get(name)), None)
-    return (f"{item['levels'][level]} {level}", level) if level else ("nothing found" if item["examined"] else "not examined", "pencil")
+    if level:
+        return f"{item['levels'][level]} {level}", level
+    return ("not finished", "high") if item["unfinished"] else ("nothing found" if item["examined"] else "not examined", "pencil")
+
+
+def about(case: dict[str, Any]) -> str:
+    """The second line in the list of cases. It says "nothing found" only when everything was really examined."""
+    said, rest = [f"{case['levels'][name]} {name}" for name in LEVELS if case["levels"].get(name)], case["exhibits"] - case["examined"]
+    if case["running"]:
+        said.append(f"{count(case['running'], 'module')} to go")
+    if case["unfinished"]:
+        said.append(f"{count(case['unfinished'], 'module')} did not finish")
+    if rest:
+        said.append(f"{rest} not examined" if case["examined"] else "not examined")
+    return ", ".join([count(case["exhibits"], "exhibit"), *(said or (["nothing found"] if case["exhibits"] else [])), f"opened {case['opened'][:10]}"])
 
 
 class Exhibit(QAbstractButton):
@@ -244,6 +258,13 @@ class MainWindow(QMainWindow):
         column.addWidget(self.scale)
         self.only = button("Show the whole case", lambda: self.choose(None), "quiet")
         column.addWidget(self.only, 0, Qt.AlignmentFlag.AlignLeft)
+        self.gap, line, self.gap_told = QWidget(), QHBoxLayout(), words("", "high")
+        self.gap.setLayout(line)
+        line.setContentsMargins(0, 0, 0, 0)
+        for part in (self.gap_told, button("Show why", self.show_why, "quiet"), button("Try again", self.try_again, "quiet")):
+            line.addWidget(part)
+        line.addStretch()
+        column.addWidget(self.gap)
         self.tabs = QTabWidget()
         self.findings, rows = QVBoxLayout(), QWidget()
         rows.setLayout(self.findings)
@@ -287,8 +308,7 @@ class MainWindow(QMainWindow):
     def _fill_cases(self, cases: list[dict[str, Any]]) -> None:
         self.cases.clear()
         for case in cases:
-            levels = ", ".join(f"{case['levels'][name]} {name}" for name in LEVELS if case["levels"].get(name)) or ("nothing found" if case["examined"] else "not examined")
-            item = QListWidgetItem(f"{safe(case['name'])}\n{count(case['exhibits'], 'exhibit')}, {levels}, opened {case['opened'][:10]}")
+            item = QListWidgetItem(f"{safe(case['name'])}\n{about(case)}")
             item.setData(Qt.ItemDataRole.UserRole, case["id"])
             self.cases.addItem(item)
         self.none.setVisible(not cases)
@@ -315,6 +335,8 @@ class MainWindow(QMainWindow):
         self.note.setText(safe(stand["case"]["note"]))
         self.examine.setVisible(any(not item["examined"] for item in stand["exhibits"]))
         self.only.setVisible(bool(self.evidence))
+        self.gap.setVisible(bool(stand["unfinished"]))
+        self.gap_told.setText(f"Not everything could be examined. {count(len(stand['unfinished']), 'module')} did not finish.")
         self.scale.show_pieces(stand["scale"])
         emptied(self.bench)
         for item in [*stand["exhibits"], None]:
@@ -424,6 +446,22 @@ class MainWindow(QMainWindow):
     def examine_rest(self) -> None:
         case = self.case
         self.errands.ask(lambda: self._examine_all(case), lambda _: self.refresh())
+
+    def show_why(self) -> None:
+        """Every reason once, with all exhibits it concerns."""
+        reasons: dict[str, list[int]] = {}
+        for job in self.shown["unfinished"]:
+            reasons.setdefault(f"{job['module']}: {job['gap'] or job['error'] or 'It gave no reason.'}", []).append(job["number"])
+        lines = [f"Exhibit {', '.join(map(str, sorted(numbers)))}, {safe(reason)}" for reason, numbers in reasons.items()]
+        if len(lines) > 8:
+            lines[8:] = [f"There are {len(lines) - 8} more. Choose an exhibit to see only its own."]
+        box = QMessageBox(QMessageBox.Icon.Information, "What did not finish", "\n\n".join(lines), QMessageBox.StandardButton.Ok, self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.open()
+
+    def try_again(self) -> None:
+        case, jobs = self.case, self.shown["unfinished"]
+        self.errands.ask(lambda: self.backend.try_again(case, jobs), lambda _: self.refresh())
 
     def choose_files(self) -> None:
         names, _ = QFileDialog.getOpenFileNames(self, "Add evidence")
