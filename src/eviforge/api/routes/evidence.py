@@ -25,11 +25,11 @@ LARGEST_UPLOAD = 1 << 30
 
 
 class IngestRequest(BaseModel):
-    filename: str
+    filename: str = Field(max_length=2000)
 
 
 class FromArtifact(BaseModel):
-    path: str
+    path: str = Field(max_length=4000)
 
 
 class EvidenceChange(BaseModel):
