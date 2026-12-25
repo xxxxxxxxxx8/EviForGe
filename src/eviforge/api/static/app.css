@@ -169,7 +169,7 @@ summary { cursor: pointer; }
 .closed-on { margin-top: .5rem; font-weight: 600; }
 
 /* The evidence markers */
-.marker { display: inline-block; min-width: 1.75rem; height: 1.5rem; padding: 0 .4375rem; border: 0; border-radius: 0; background: var(--marker); color: #15191c; clip-path: polygon(14% 0, 86% 0, 100% 100%, 0 100%); font: 600 1.0625rem/1.5625rem var(--head); text-align: center; vertical-align: middle; }
+.marker { display: inline-block; min-width: 1.75rem; height: 1.5rem; padding: 0 .25rem; white-space: nowrap; border: 0; border-radius: 0; background: var(--marker); color: #15191c; clip-path: polygon(14% 0, 86% 0, 100% 100%, 0 100%); font: 600 1.0625rem/1.5625rem var(--head); text-align: center; vertical-align: middle; }
 button.marker:hover { background: color-mix(in srgb, var(--marker) 78%, #fff); }
 .markers { display: inline-flex; flex-wrap: wrap; gap: .1875rem; vertical-align: middle; }
 .tent { display: block; width: 5rem; aspect-ratio: 8 / 7; overflow: visible; }
@@ -307,6 +307,7 @@ button.marker:hover { background: color-mix(in srgb, var(--marker) 78%, #fff); }
 .events { list-style: none; }
 .event { display: grid; grid-template-columns: 5rem 1.75rem minmax(0, 1fr) auto; gap: 0 .75rem; padding: .375rem 0; border-bottom: 1px solid var(--rule); }
 .event > * { min-width: 0; overflow-wrap: anywhere; }
+:is(.event, .finding) > .marker { min-width: max-content; }
 .event > small { padding-top: .125rem; }
 .event summary { display: flex; gap: .5rem; align-items: baseline; list-style: none; }
 .event summary::-webkit-details-marker { display: none; }
@@ -504,11 +505,12 @@ dialog li > :first-child { min-width: 0; }
   .padded { padding-inline: 1rem; }
   .head .buttons > * { padding-inline: .625rem; }
   .event { grid-template-columns: 1.75rem minmax(0, 1fr) auto; }
-  .event > :nth-child(1) { grid-area: 1 / 2; color: var(--pencil); font-size: .9375rem; }
+  .event > :nth-child(1) { grid-area: 1 / 2; }
+  .event > time { color: var(--pencil); font-size: .9375rem; }
   .event > :nth-child(2) { grid-area: 1 / 1; }
   .event > :nth-child(3) { grid-area: 2 / 2 / 3 / 4; }
   .hits .event > :nth-child(1) { grid-area: 1 / 1; }
-  .hits .event > :nth-child(2) { grid-area: 1 / 2 / 2 / 4; color: inherit; font-size: inherit; }
+  .hits .event > :nth-child(2) { grid-area: 1 / 2 / 2 / 4; }
   .hits .event > :nth-child(3) { grid-area: 2 / 2 / 3 / 4; }
   .cases { padding-inline: 1rem; }
   .cases > li { grid-template-columns: minmax(0, 1fr); }
