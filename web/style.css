@@ -1,41 +1,68 @@
-:root {
-  color-scheme: dark;
-  --ground: #040a10;
-  --panel: #0a1a28;
-  --text: #dcebf5;
-  --soft: #8fa9bd;
-  --mint: #2ce5a7;
+/* The front page of the demo. Colours, type and buttons come from the style sheet of the program itself. */
+html { overflow-y: auto; }
+[data-view="case"] #front, [data-view="front"] .notice { display: none; }
+#front > .top { width: min(82rem, 100% - 3rem); margin-inline: auto; padding-inline: 0; }
+#front .who { margin-right: -.5rem; }
+
+.hello { padding-block: clamp(1.5rem, 4.5vw, 3.5rem) clamp(1.75rem, 3vw, 2.5rem); }
+.hello h1 { font-size: clamp(3.25rem, 1.5rem + 5.4vw, 6rem); line-height: .92; }
+.hello p { max-width: 66ch; margin-top: 1.25rem; font-size: clamp(1.0625rem, .95rem + .5vw, 1.3125rem); }
+
+/* The button stands on the horizon. On the floor lies the scale, and the marker walks along it with every megabyte. */
+.scene { --horizon: 3.25rem; padding-bottom: 3.5rem; background: linear-gradient(var(--wall) 0 var(--horizon), var(--floor) 0); }
+.scene > .page { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 3rem; }
+.scene > .page > :not(.begin, .loading) { grid-column: 1 / -1; }
+.begin { min-width: 13rem; }
+.begin button { width: 100%; height: var(--horizon); font-size: 1.25rem; }
+.begin p { margin-top: .625rem; color: var(--pencil); font-variant-numeric: tabular-nums; }
+.loading { --done: 0; --block: calc(100% / var(--total, 8)); position: relative; padding-top: 4.125rem; }
+.loading .tent { position: absolute; top: 0; left: calc(var(--done) * 100%); translate: calc(var(--done) * -100%) 0; transition: left .3s, translate .3s; }
+.ruler { position: relative; height: .875rem; border: 1.5px solid var(--ink); background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--ink) 22%, var(--floor)) 0 calc(var(--block) / 2), var(--floor) 0 var(--block)); }
+.ruler i { position: absolute; inset: 0; background: repeating-linear-gradient(90deg, var(--ink) 0 calc(var(--block) / 2), var(--sheet) 0 var(--block)); clip-path: inset(0 calc(100% - var(--done) * 100%) 0 0); transition: clip-path .3s; }
+.marks { position: relative; height: 1.5rem; margin-top: .25rem; color: var(--pencil); font-size: .875rem; }
+.marks span { position: absolute; left: calc(var(--at) * 100%); translate: -50% 0; white-space: nowrap; }
+.marks span:first-child { translate: 0 0; }
+.marks span:last-child { left: auto; right: 0; translate: 0 0; }
+[data-state="trouble"] :is(.begin, .loading) { display: none; }
+@media (scripting: none) { #light, .begin, .loading { display: none !important; } }
+.trouble { padding-top: calc(var(--horizon) + 1.25rem); }
+.trouble p { max-width: 66ch; margin-block: .5rem 1rem; }
+noscript p { max-width: 66ch; padding-top: calc(var(--horizon) + 1rem); }
+
+.workspace { margin-top: 2rem; overflow: hidden; border-radius: 3px; box-shadow: var(--shadow); cursor: pointer; view-transition-name: workspace; }
+.workspace img { display: block; width: 100%; height: auto; }
+:root[data-light="off"] .lit, :root:not([data-light="off"]) .unlit { display: none; }
+[data-state="trouble"] .workspace { cursor: auto; }
+
+.said { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem 3rem; padding-top: 2.5rem; }
+.said p { margin-top: .375rem; }
+main > .said { padding-block: 3rem 2.5rem; }
+footer { padding-bottom: 2.5rem; color: var(--pencil); }
+footer a { white-space: nowrap; }
+
+/* While the front page is there, the case is laid out behind it, so that it opens at once. */
+#case iframe { display: block; width: 100%; border: 0; background: var(--wall); }
+[data-view="front"] #case iframe { position: fixed; inset: 0; z-index: -1; height: 100%; visibility: hidden; }
+[data-view="case"] #case { display: flex; flex-direction: column; height: 100dvh; }
+[data-view="case"] #case iframe { flex: 1; min-height: 0; view-transition-name: workspace; }
+.notice { display: flex; gap: .25rem 1.5rem; justify-content: space-between; align-items: center; padding: .25rem 1.5rem; background: var(--floor); border-bottom: .375rem solid; border-image: repeating-linear-gradient(90deg, var(--ink) 0 2.5rem, var(--sheet) 0 5rem) 6; font-size: .9375rem; }
+.notice p { padding-block: .25rem; }
+.notice .buttons { flex: none; flex-wrap: nowrap; }
+.notice :is(button, .button) { font-size: inherit; }
+::view-transition-group(workspace) { animation-duration: .4s; animation-timing-function: cubic-bezier(.3, 0, .1, 1); }
+
+@media (max-width: 62rem) {
+  .said { grid-template-columns: minmax(0, 1fr); }
 }
-
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-
-body {
-  margin: 0;
-  height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  background: var(--ground);
-  color: var(--text);
-  font: 1rem/1.5 'IBM Plex Sans', 'Segoe UI', 'DejaVu Sans', sans-serif;
+@media (max-width: 40rem) {
+  #front > .top { width: calc(100% - 2rem); column-gap: .25rem; }
+  #front .who { gap: 0; }
+  #front .who > * { padding-inline: .5rem; }
+  .scene > .page { grid-template-columns: minmax(0, 1fr); }
+  .begin p { display: flex; justify-content: space-between; }
+  .loading { margin-top: .75rem; }
+  .workspace { margin-top: 1.25rem; }
+  .notice { padding-inline: 1rem; font-size: .875rem; }
+  .notice .button { display: none; }
 }
-
-a { color: var(--mint); text-underline-offset: .2em; }
-:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
-
-#note { margin: 0; padding: .45rem 1.25rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1.5rem; background: var(--panel); font-size: .875rem; }
-#note .out, .signed-out #note .usual { display: none; }
-.signed-out #note .out { display: inline; }
-
-#start { margin: auto; padding: 1.5rem; width: min(30rem, 100%); }
-h1 { margin: 0; font-size: 2.25rem; font-weight: 600; line-height: 1.15; letter-spacing: -.02em; }
-#step { margin: 0; min-height: 3em; color: var(--soft); }
-
-.thread { height: 3px; margin: 1.25rem 0; border-radius: 3px; background: linear-gradient(90deg, transparent, var(--mint), transparent) 0 0 / 40% 100% no-repeat var(--panel); animation: search 1.6s ease-in-out infinite alternate; }
-.failed .thread { animation: none; background: #ff6b86; }
-.failed #step { color: var(--text); }
-
-iframe { flex: 1; width: 100%; border: 0; }
-
-@keyframes search { to { background-position: 100% 0; } }
-@media (prefers-reduced-motion: reduce) { .thread { animation-duration: 6s; } }
+@media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
