@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from json import dumps
 from pathlib import Path
@@ -18,7 +19,7 @@ from eviforge.config import load_settings
 from eviforge.core import private
 from eviforge.core.auth import ensure_bootstrap_admin
 from eviforge.core.db import create_session_factory
-from eviforge.core.jobs import resume
+from eviforge.core.jobs import resume, watch
 from eviforge.core.models import User
 from eviforge.core.removal import finish_removals
 
@@ -31,7 +32,9 @@ async def lifespan(app: FastAPI):
         app.state.setup_required = session.query(User).count() == 0
         finish_removals(session, load_settings())
     resume()
+    watching = asyncio.create_task(watch())
     yield
+    watching.cancel()
 
 
 async def _refuse(_request: Request, error: RequestValidationError) -> Response:

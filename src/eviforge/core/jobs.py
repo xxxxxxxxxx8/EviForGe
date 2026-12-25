@@ -1,6 +1,7 @@
 """Hands jobs to whoever runs them: Redis when it is there, otherwise a process of our own."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session
 from eviforge.config import Settings, load_settings
 from eviforge.core.db import create_session_factory, utcnow
 from eviforge.core.models import Job, JobStatus
+from eviforge.core.running import close_lost
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +94,9 @@ def execute_job_inline(job_id: str, *, async_mode: bool = True) -> None:
 
 
 def _keep_running() -> None:
+    from eviforge.core.crew import why
+
+    pause = 1
     while True:
         _wake.wait()
         _wake.clear()
@@ -102,38 +107,38 @@ def _keep_running() -> None:
                 run_waiting()
                 continue
             code = subprocess.run([sys.executable, "-m", "eviforge.worker", "--waiting"], check=False).returncode
-            if code:
-                close_unfinished(f"The process that examined this file stopped (code {code}). The file may need more memory than there is.")
-                if waiting():
-                    time.sleep(1)
-                    _wake.set()
+            lost = close_lost(why(code), nobody_left=True) if code else 0
+            # A process that stops before it even has a job will not do better a second later.
+            pause = min(60, pause * 2) if code and not lost else 1
+            if code and waiting():
+                _wake.wait(pause)
+                _wake.set()
         except Exception:
             logger.exception("The jobs in the background stopped")
 
 
-def _ours(session: Session, status: JobStatus):
-    return session.query(Job).filter(Job.status == status, Job.rq_job_id.like(OURS + "%"))
-
-
 def waiting() -> int:
     with create_session_factory(load_settings().database_url)() as session:
-        return _ours(session, JobStatus.PENDING).count()
-
-
-def close_unfinished(reason: str) -> None:
-    with create_session_factory(load_settings().database_url)() as session:
-        for job in _ours(session, JobStatus.RUNNING):
-            job.status, job.error_message, job.completed_at = JobStatus.FAILED, reason, utcnow()
-        session.commit()
+        return session.query(Job).filter(Job.status == JobStatus.PENDING, Job.rq_job_id.like(OURS + "%")).count()
 
 
 def resume() -> None:
-    """After a restart: what was running is lost, what was waiting goes on."""
-    if _execution_mode() == "queue":
-        return
-    close_unfinished("The server stopped while this was running. Start it again.")
-    if waiting():
+    """After a restart: what was running is lost, unless its process lives on. What was waiting goes on."""
+    close_lost("The server stopped while this was running. Start it again.", nobody_left=True)
+    if _execution_mode() != "queue" and waiting():
         execute_job_inline("")
+
+
+async def watch(every: float = 10) -> None:
+    """A process dies without a word, for example when the computer runs out of memory. So look now and then."""
+    from anyio import to_thread
+
+    while True:
+        await asyncio.sleep(every)
+        try:
+            await to_thread.run_sync(close_lost)
+        except Exception:
+            logger.exception("Could not look after the jobs")
 
 
 def update_job_status(session: Session, job_id: str, status: JobStatus, result: dict | None = None, error: str | None = None) -> None:
