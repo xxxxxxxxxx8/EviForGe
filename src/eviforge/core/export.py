@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from eviforge.config import Settings
+from eviforge.core.copies import what_changed
 from eviforge.core.models import Case, Evidence, Finding
 from eviforge.core.workspace import finding_in_words, numbers_of, storable
 from eviforge.modules.reports import ReportModule
@@ -70,6 +71,11 @@ def write_export(db: Session, settings: Settings, case: Case, target: Path, *, b
     Put case.export into the custody log first. The export then shows its own entry, and a log that ends earlier was cut off.
     """
     root = settings.vault_dir / case.id
+    if evidence:
+        # A changed copy becomes a finding, so it has to be noticed before the report is written.
+        for row in db.query(Evidence).filter_by(case_id=case.id).all():
+            if (settings.vault_dir / row.path).is_file():
+                what_changed(db, settings, row, by)
     report = Path(ReportModule().run(case.id)["output_file"])
     TimelineModule().run(case.id)
     numbers = numbers_of(db, case.id)
