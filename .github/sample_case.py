@@ -52,8 +52,8 @@ def wait(what: str, ready, seconds: int = 120):
 version = wait("the server does not answer", lambda: api("/health"))["version"]
 for page, words in {"/web/login": b"Sign in", "/static/app.css": b"@font-face", "/static/js/base.js": b"export"}.items():
     assert words in ask(page), page
-api("/auth/ack", {"text": api("/auth/ack/status")["required_text"], "actor": name})
 token = json.loads(ask("/api/auth/token", urlencode({"username": name, "password": password}).encode(), "application/x-www-form-urlencoded"))["access_token"]
+api("/auth/ack", {"text": api("/auth/ack/status")["required_text"], "actor": name})
 
 case = api("/cases/sample", {})["id"]
 exhibits = wait("some jobs never finished", lambda: (rows := api(f"/cases/{case}/evidence")) and not any(row["running"] for row in rows) and rows)
