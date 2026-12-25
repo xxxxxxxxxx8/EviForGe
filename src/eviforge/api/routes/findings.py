@@ -239,13 +239,13 @@ def export(request: Request, case: TheCase, db: Db, user: Editor, evidence: bool
     with tempfile.NamedTemporaryFile(suffix=".zip", dir=_uploads(), delete=False) as empty:
         target = Path(empty.name)
     sums = []
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as pack:
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as pack:
         for name, text in texts.items():
             pack.writestr(name, text)
             sums.append((hashlib.sha256(text.encode()).hexdigest(), name))
         for name, path in files.items():
             if path.is_file():
-                sha, about = hashlib.sha256(), zipfile.ZipInfo.from_file(path, name)
+                sha, about = hashlib.sha256(), zipfile.ZipInfo.from_file(path, name, strict_timestamps=False)
                 about.compress_type = zipfile.ZIP_DEFLATED
                 with path.open("rb") as source, pack.open(about, "w", force_zip64=True) as copy:
                     while block := source.read(1 << 20):

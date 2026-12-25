@@ -85,9 +85,6 @@ is_tracked() {
 
 declare -a CANDIDATES=()
 
-if [[ -e "$ROOT/.eviforge" ]]; then
-  CANDIDATES+=("$ROOT/.eviforge")
-fi
 if [[ -e "$ROOT/.pytest_cache" ]]; then
   CANDIDATES+=("$ROOT/.pytest_cache")
 fi
