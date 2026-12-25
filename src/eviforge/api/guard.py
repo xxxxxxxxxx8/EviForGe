@@ -55,6 +55,10 @@ class Guard:
         async def answer(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
+                # When only a slash is wrong, Starlette answers with a whole address: the Host header, and http even behind a proxy that speaks https.
+                here = f"{scope['scheme']}://{Headers(scope=scope).get('host')}/"
+                if headers.get("location", "").startswith(here):
+                    headers["Location"] = "/" + headers["location"].removeprefix(here).lstrip("/")
                 headers.setdefault("X-Content-Type-Options", "nosniff")
                 headers.setdefault("Referrer-Policy", "same-origin")
                 headers.setdefault("X-Frame-Options", "SAMEORIGIN")
@@ -62,6 +66,9 @@ class Guard:
                     headers.setdefault("Content-Security-Policy", PAGES)
                 if scope["path"].startswith(("/web", "/static")):
                     headers.setdefault("Cache-Control", "no-cache")
+                elif scope["path"].startswith("/api"):
+                    # Otherwise the browser keeps evidence, hands it out after signing out, and the custody log misses the next download.
+                    headers.setdefault("Cache-Control", "no-store")
             await send(message)
 
         if scope["method"] in READING:
