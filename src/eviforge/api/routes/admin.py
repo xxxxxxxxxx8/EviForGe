@@ -111,6 +111,8 @@ def update_admin_settings(request: Request, change: SettingsUpdate, db: Db, me: 
     unknown = sorted(set(change.values) - set(ALLOWED_SETTINGS))
     if unknown:
         raise HTTPException(400, {"error": "unknown_settings", "keys": unknown})
+    if any(value is not None and value < 1 for value in change.values.values()):
+        raise HTTPException(422, "A limit has to be at least one byte. Send null for the usual one")
     for key, value in change.values.items():
         set_setting(db, key, value)
     note_down(db, request, me, "admin.settings.update", keys=sorted(change.values))
