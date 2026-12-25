@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from eviforge.modules.base import FileModule, Skip, count, event, finding, moment, short
-from eviforge.modules.kinds import Kind, recognise
+from eviforge.modules.kinds import OLD_NAMES, Kind, recognise
 from eviforge.modules.office import properties_of
 
 NOISE = ("MakerNote", "Thumbnail", "JPEGInterchange", "Filename", "PrintIM", "InteroperabilityOffset", "ExifOffset", "UserComment")
@@ -138,7 +138,7 @@ class ExifModule(FileModule):
 
     @staticmethod
     def office(path, kind, tags, events) -> None:
-        if kind.name == "Old Office document":
+        if kind.name in OLD_NAMES:
             try:
                 import olefile
 

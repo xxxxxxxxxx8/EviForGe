@@ -26,13 +26,14 @@ OLE = Kind("Old Office document", "office", (".doc", ".xls", ".ppt", ".dot", ".x
 # What the streams inside an old Office container give away. The first one that is there decides.
 OLD_OFFICE = [
     ("EncryptedPackage", Kind("Locked Office document", "office", (".docx", ".docm", ".xlsx", ".xlsm", ".xlsb", ".pptx", ".pptm", ".dotx", ".xltx"))),
-    ("__properties_version1.0", Kind("Outlook message", "mail", (".msg", ".oft"))),
+    ("__properties_version1.0", Kind("Outlook message", "office", (".msg", ".oft"))),
     ("WordDocument", Kind("Old Word document", "office", (".doc", ".dot", ".wbk", ".wiz", ".rtf"))),
     ("Workbook", Kind("Old Excel workbook", "office", (".xls", ".xlt", ".xla", ".xlb", ".xlm", ".xlw"))),
     ("Book", Kind("Old Excel workbook", "office", (".xls", ".xlt", ".xla", ".xlb", ".xlm", ".xlw"))),
     ("PowerPoint Document", Kind("Old PowerPoint slides", "office", (".ppt", ".pot", ".pps", ".ppa"))),
 ]
 INSTALLERS = {uuid.UUID(f"000c10{number}-0000-0000-c000-000000000046").bytes_le for number in ("82", "84", "86")}
+OLD_NAMES = {OLE.name, *(kind.name for _, kind in OLD_OFFICE)}
 INSTALLER = Kind("Windows installer", "program", (".msi", ".msp", ".mst", ".msm"))
 
 STARTS = [

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from eviforge.modules.base import FileModule, Skip, count
-from eviforge.modules.kinds import Kind, decode, recognise
+from eviforge.modules.kinds import OLD_NAMES, Kind, decode, recognise
 from eviforge.modules.office import text_of
 from eviforge.modules.strings import find_strings
 
@@ -91,7 +91,7 @@ class ParseTextModule(FileModule):
         kind, text = recognise(path), ""
         if kind.family == "pdf":
             text = from_pdf(path)
-        elif kind.name == "Old Office document":
+        elif kind.name in OLD_NAMES:
             text = from_tika(path) or "\n".join(piece for _, piece, _ in find_strings(path, 8))
         elif kind.family == "office":
             text = text_of(path)
