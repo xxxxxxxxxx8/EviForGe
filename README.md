@@ -12,7 +12,7 @@ Give it a packet capture, a log or a disk image. It keeps a verified copy, write
 
 - **Looks after the evidence.** Every file is hashed with MD5 and SHA-256, copied, then hashed again. If the two do not match, the copy is thrown away.
 - **Remembers what happened.** Each custody entry contains the hash of the entry before it, so a changed line breaks the chain.
-- **Runs the first steps for you.** Pick one of the 16 modules below, or run the whole set in one click.
+- **Runs the first steps for you.** Examine a file, and the modules below that fit it do their work.
 - **Works offline.** No telemetry and no uploads.
 
 ![Twelve finished analysis jobs for the case](docs/jobs.png)
@@ -30,6 +30,8 @@ pip install -e .
 EVIFORGE_ADMIN_PASSWORD='pick your own' eviforge api
 ```
 
+On Python 3.14, pip builds `yara-python` on your computer and needs a C compiler for it. Python 3.11 to 3.13 do not.
+
 Open <http://127.0.0.1:8000/web> and log in as `admin`. The first page asks you to confirm that you are allowed to examine the evidence.
 
 If you would rather use Docker, copy `.env.example` to `.env`, set the password there, and run `docker compose up -d --build`.
@@ -38,26 +40,30 @@ There is also a desktop version: `pip install -e '.[desktop]'`, then `eviforge-d
 
 ## Modules
 
-| Module | What it gives you | Extra tool |
-|---|---|---|
-| `inventory` | Every file, with its size and dates | |
-| `verify` | Proof that the evidence still matches its hashes | |
-| `strings` | Readable text hidden in binary files | |
-| `timeline` | File dates in the order they happened | |
-| `triage` | File type and entropy, to spot packed or encrypted files | |
-| `yara` | Matches against the rules in `rules/yara` | |
-| `pcap` | DNS, HTTP and TLS traffic, and who talked to whom | `tshark` |
-| `evtx` | Windows event logs | |
-| `registry` | Windows registry hives | |
-| `browser` | Chrome and Firefox history | |
-| `email` | Messages from EML and MBOX files | |
-| `exif` | Metadata inside pictures and documents | `exiftool` |
-| `carve` | Files recovered from raw data | `foremost` |
-| `bulk` | Emails, addresses and card numbers in raw data | `bulk_extractor` |
-| `parse_text` | Text from office documents | Apache Tika |
-| `report` | One HTML page that sums up the case | |
+| Module | What it gives you |
+|---|---|
+| `inventory` | What the file is, and every file inside an archive |
+| `triage` | First impression: real type, honest name, packed or not |
+| `email` | Who really sent a mail, where its links lead and what is attached |
+| `browser` | Visits, searches, downloads and saved logins of Chrome, Firefox and Safari |
+| `logs` | Break-in attempts in the logs of Linux and of web servers |
+| `pcap` | Who talked to whom, what was looked up, sent, downloaded or scanned |
+| `evtx` | Windows event logs in words: logons, services, cleared logs, PowerShell |
+| `registry` | Startup programs, USB sticks, typed addresses and accounts in Windows registry files |
+| `disk` | Files on a disk image or USB stick, including deleted ones |
+| `program` | What a program can do, when it was built and whether it hides its code |
+| `macros` | Code and traps in Office documents and PDF files |
+| `parse_text` | The words in a document, a PDF or a web page, ready to search |
+| `exif` | What a picture or document says about its author, device, place and date |
+| `strings` | Readable text hidden in a file, also the kind Windows writes |
+| `bulk` | Addresses, accounts, card numbers and secrets anywhere in the raw data |
+| `yara` | Known patterns of malware, web shells and ransom notes |
+| `carve` | Files hidden or lost inside other data, cut out and saved |
+| `verify` | Proof that the stored copy still matches its hashes |
+| `timeline` | Everything that happened in the case, in order, as JSON and CSV |
+| `report` | A report of the whole case for reading and printing |
 
-`eviforge doctor` tells you which of the extra tools it can find. A module without its tool says so, and the rest keep working.
+They need no other program. If ExifTool is installed, `exif` reads more kinds of pictures, and `EVIFORGE_TIKA_URL` can name an Apache Tika server that reads more kinds of documents. That server gets the whole file.
 
 ## Settings
 
@@ -71,7 +77,7 @@ EviForge reads environment variables, or a `.env` file in the folder you start i
 | `EVIFORGE_BIND_HOST` | `127.0.0.1` | Change it only if other computers must reach the app |
 | `EVIFORGE_JOB_EXECUTION` | `auto` | `inline` runs jobs in the app, `queue` sends them to Redis workers |
 
-The full list is in [`.env.example`](.env.example). To put it on a server, use [`docker-compose.prod.yml`](docker-compose.prod.yml), which adds HTTPS and refuses to start without real passwords.
+The full list is in [`.env.example`](.env.example). To put it on a server, use [`docker-compose.prod.yml`](docker-compose.prod.yml), which adds HTTPS, Redis and a worker that cannot reach the internet. Write the name of your server into `.env` as `DOMAIN_NAME` first.
 
 ## API
 
@@ -86,14 +92,14 @@ curl -s $API/cases/$CASE/evidence/upload -H "Authorization: Bearer $TOKEN" -F fi
 
 ## The browser version
 
-[`web`](web) runs this same Python code inside a browser tab with [Pyodide](https://pyodide.org/). A service worker hands every request of the page to it, so there is no server at all. Modules that need an extra tool skip themselves there, and so does `yara`.
+[`web`](web) runs this same Python code inside a browser tab with [Pyodide](https://pyodide.org/). A service worker hands every request of the page to it, so there is no server at all. `yara` skips itself there.
 
 ```bash
 web/build.sh
 python3 -m http.server --directory site
 ```
 
-The invented case works in your own copy too. Run `python3 web/sample.py import`, then pick the files on the case page.
+Your own copy has the invented case too. A button on the page with all cases opens it.
 
 ## Work on the code
 
@@ -108,8 +114,10 @@ pytest
 | `src/eviforge/core` | Cases, evidence, custody, accounts |
 | `src/eviforge/modules` | One file per module |
 | `src/eviforge/ui` | Desktop app |
-| `rules/yara` | YARA rules. Add your own here |
+| `src/eviforge/rules` | YARA rules. Your own go into a folder `rules` inside the data folder |
 | `web` | The browser version |
+
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to write a module and how a finding should read.
 
 ## Good reading
 
@@ -119,4 +127,6 @@ pytest
 - [`tshark` manual](https://www.wireshark.org/docs/man-pages/tshark.html)
 - [MITRE ATT&CK](https://attack.mitre.org/), names for what you find
 
-Use it only on systems and data you are allowed to examine. [SECURITY.md](SECURITY.md) explains what this project will not do.
+Use it only on systems and data you are allowed to examine. [SECURITY.md](SECURITY.md) explains what this project will not do, and how to report a hole.
+
+The author has not chosen a licence yet.
