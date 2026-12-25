@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import base64
 import re
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+from itertools import accumulate, islice
 from pathlib import Path
 from typing import Any
 
@@ -103,8 +105,15 @@ def closest(events: list[dict[str, Any]], findings: list[dict[str, Any]]) -> lis
             windows.append(((date - AROUND).isoformat(), (date + AROUND).isoformat()))
         except ValueError:
             continue
-    near = [event for event in events if any(start <= event["time"][:19] <= end for start, end in windows)]
-    return (near or events)[:MOST_EVENTS]
+    # Sorted once, so that every event only has to look at the last window that is open by then.
+    starts, ends = [start for start, _ in sorted(windows)], list(accumulate((end for _, end in sorted(windows)), max))
+
+    def is_near(time: str) -> bool:
+        open_by_then = bisect_right(starts, time)
+        return open_by_then > 0 and time <= ends[open_by_then - 1]
+
+    near = list(islice((event for event in events if is_near(event["time"][:19])), MOST_EVENTS))
+    return near or events[:MOST_EVENTS]
 
 
 class ReportModule(ForensicModule):
