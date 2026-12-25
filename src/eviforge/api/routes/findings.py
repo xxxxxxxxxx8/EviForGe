@@ -25,6 +25,7 @@ from eviforge.api.scale import scale
 from eviforge.config import load_settings
 from eviforge.core.auth import User, ack_dependency, get_current_active_user
 from eviforge.core.indexer import threads
+from eviforge.core.input import shows_something
 from eviforge.core.models import Entity, Event, Evidence, Finding, FindingSeverity, FindingStatus
 from eviforge.modules.base import moment
 from eviforge.modules.reports import LEVELS, ReportModule, custody_of
@@ -82,6 +83,8 @@ def _belongs(db: Db, case_id: str, evidence_id: str | None) -> None:
 @router.post("/findings")
 def add_finding(request: Request, case: TheCase, new: FindingNew, db: Db, user: Editor):
     """A finding that an analyst writes down by hand."""
+    if not shows_something(new.title):
+        raise HTTPException(422, "Say what you found")
     _belongs(db, case.id, new.evidence_id)
     row = Finding(case_id=case.id, evidence_id=new.evidence_id, title=new.title.strip(), severity=FindingSeverity(new.severity), status=FindingStatus.TRIAGED, description=new.why,
                   time=moment(new.time), author=user.username)
@@ -150,6 +153,8 @@ def report(request: Request, case: TheCase, db: Db, user: User = Depends(get_cur
 @router.post("/timeline")
 def add_event(request: Request, case: TheCase, new: EventNew, db: Db, user: Editor):
     """Something that no file knows, such as a phone call."""
+    if not shows_something(new.what):
+        raise HTTPException(422, "Say what happened")
     _belongs(db, case.id, new.evidence_id)
     row = Event(case_id=case.id, evidence_id=new.evidence_id, time=moment(new.time), kind="note", what=new.what.strip(), zone_known=True, author=user.username)
     db.add(row)

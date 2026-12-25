@@ -10,6 +10,7 @@ from sqlalchemy import func
 from eviforge.api.deps import Db, Editor, TheCase, note_down, numbers_of
 from eviforge.core.auth import ack_dependency, get_current_active_user
 from eviforge.core.indexer import forget_watched, watch
+from eviforge.core.input import shows_something
 from eviforge.core.models import IOC, Entity, IOCMatch
 from eviforge.modules.values import values_in
 
@@ -45,6 +46,8 @@ def type_of(value: str) -> str:
 @router.post("/", response_model=IOCResponse)
 def add_ioc(request: Request, case: TheCase, new: IOCCreate, db: Db, user: Editor):
     value = new.value.strip()
+    if not shows_something(value):
+        raise HTTPException(422, "Type the value to watch for")
     known = db.query(IOC).filter(IOC.case_id == case.id, func.lower(IOC.value) == value.lower()).first()
     if known:
         raise HTTPException(409, f"{value} is already on the watchlist")
