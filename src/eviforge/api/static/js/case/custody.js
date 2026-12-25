@@ -1,4 +1,4 @@
-import { clock, copy, count, fill, make } from '../base.js';
+import { clock, copy, count, fill, make, readOn } from '../base.js';
 import { know } from './here.js';
 
 const STEP = 100;
@@ -18,7 +18,7 @@ export async function show(stage) {
   const { whole, reason, entries, last } = await know('/custody');
   const lines = folded(entries.toReversed());
   const body = make('tbody');
-  const more = make('button', { type: 'button', class: 'small', onclick: () => grow() });
+  const more = make('button', { type: 'button', class: 'small', onclick: () => { const first = body.rows.length; grow(); readOn(body.rows[first]); } });
   const grow = () => {
     body.append(...lines.slice(body.rows.length, body.rows.length + STEP).map(({ time, from, who, what, hash, times }) => make('tr', {}, make('td', { class: 'when soft', title: times > 1 ? `Since ${clock(from)}` : null }, clock(time)), make('td', {}, who), make('td', { title: `Hash ${hash}` }, what, times > 1 && make('span', { class: 'soft' }, ` (${times} times)`)))));
     more.hidden = body.rows.length >= lines.length;

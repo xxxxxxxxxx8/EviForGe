@@ -135,7 +135,7 @@ function drawBars() {
     show(Number(stops[next].dataset.place));
   });
   const link = (text, key, work) => make('button', { type: 'button', class: 'link', data: { key }, onclick: work }, text);
-  const focused = document.activeElement?.closest?.('.bars') ? document.activeElement.dataset.place : null;
+  const focused = document.activeElement?.closest?.('.bars') ? document.activeElement.dataset.place : null, stood = node.contains(document.activeElement);
   fill(node, bars, make('div', { class: 'rule', 'aria-hidden': 'true' }, parts.map(({ span }) => make('i', { vars: { span } }))),
     make('div', { class: 'dates', 'aria-hidden': 'true' }, dates(parts, pieces.length), reading),
     make('div', { class: 'beyond' }, make('span', {}, earlier > 0 && `${count(earlier, 'event')} earlier`),
@@ -143,6 +143,7 @@ function drawBars() {
         : (everything || earlier + later > 0) && link(everything ? 'Show the time around the findings' : 'Show every event', 'every', () => { everything = !everything; draw(); })),
       make('span', {}, later > 0 && `${count(later, 'event')} later`)));
   if (focused !== null) (stops.find(stop => stop.dataset.place === focused) ?? stops[0])?.focus({ preventScroll: true });
+  else if (stood && !node.contains(document.activeElement)) (node.querySelector('.beyond button') ?? stops[0])?.focus({ preventScroll: true });
 }
 
 /** `fresh` asks the server even when the address has not changed since the last time. */

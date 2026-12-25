@@ -1,4 +1,4 @@
-import { busy, capital, count, fill, formWindow, make, marker, mayEdit, nothing, say } from '../base.js';
+import { busy, capital, count, fill, formWindow, make, marker, mayEdit, nothing, readOn, say } from '../base.js';
 import { ask, chosen, here, look, move, query } from './here.js';
 import { current } from './findings.js';
 import { inWords, rangeInWords } from './scale.js';
@@ -45,7 +45,11 @@ function addWindow(reload) {
 export async function show(stage, changed) {
   const filter = make('div', { class: 'kinds', role: 'group', 'aria-label': 'Kinds of events' });
   const body = make('div');
-  const more = make('button', { type: 'button', onclick: ({ currentTarget }) => busy(currentTarget, async () => append(await load(shown))) });
+  const more = make('button', { type: 'button', onclick: ({ currentTarget }) => busy(currentTarget, async () => {
+    const first = body.querySelectorAll('.event').length;
+    append(await load(shown));
+    readOn(body.querySelectorAll('.event')[first]);
+  }) });
   let day = '', list, shown = 0, notes = [], turn = 0;
 
   const load = async offset => {

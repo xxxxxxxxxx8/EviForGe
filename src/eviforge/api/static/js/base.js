@@ -107,6 +107,12 @@ export function fill(node, ...inside) {
   return node;
 }
 
+/** The button that brought something here may be gone now, so the keyboard goes on at the new part. */
+export function readOn(node) {
+  node.tabIndex = -1;
+  node.focus({ preventScroll: true });
+}
+
 /** Good news leaves by itself, bad news stays until somebody closes it. */
 export function say(text, { bad = false, action } = {}) {
   const place = find('messages').querySelector(bad ? '[role="alert"]' : '[role="status"]');
@@ -152,9 +158,11 @@ let windows = 0;
 
 /** Show a window above the page. When it closes, the focus goes back to where it was. */
 export function openWindow(title, inside, { left, unsaved = () => false, warn } = {}) {
-  const before = document.activeElement;
+  const before = document.activeElement, around = [];
+  for (let place = before; place; place = place.parentElement) around.push(place);
   const name = `window-${windows += 1}`;
   const node = make('dialog', { class: 'sheet', 'aria-labelledby': name }, make('h2', { id: name }, title), inside);
+  node.opener = before;
   let warned = false;
   const leave = event => {
     if (!unsaved() || warned) return node.close();
@@ -169,7 +177,8 @@ export function openWindow(title, inside, { left, unsaved = () => false, warn } 
   });
   node.addEventListener('close', () => {
     node.remove();
-    if ([null, document.body].includes(document.activeElement)) (before?.isConnected ? before : successor(before))?.focus({ preventScroll: true });
+    // Many lines have a button with the same key, so look close to the old one first.
+    if ([null, document.body].includes(document.activeElement)) (before?.isConnected ? before : around.filter(({ isConnected }) => isConnected).map(place => successor(before, place)).find(Boolean))?.focus({ preventScroll: true });
     left?.();
   });
   node.querySelectorAll('[data-close]').forEach(button => { button.onclick = () => node.close(); });

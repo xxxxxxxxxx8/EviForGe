@@ -1,4 +1,4 @@
-import { api, base, busy, fill, find, formWindow, make, onSubmit, say, trouble } from './base.js';
+import { api, base, busy, fill, find, formWindow, make, onSubmit, readOn, say, trouble } from './base.js';
 
 const ROLES = { analyst: 'Work on cases', viewer: 'Only read', admin: 'Do everything' };
 const ABOUT = { analyst: 'open cases, add evidence, judge findings', viewer: 'look at cases and reports', admin: 'also delete cases and manage people' };
@@ -43,8 +43,10 @@ onSubmit(limits, async values => {
   say('The limits are saved');
 });
 if (find('moreAudit')) find('moreAudit').onclick = ({ currentTarget }) => {
-  find('audit').querySelectorAll('tr[hidden]').forEach(row => { row.hidden = false; });
+  const rows = [...find('audit').querySelectorAll('tr[hidden]')];
+  rows.forEach(row => { row.hidden = false; });
   currentTarget.parentElement.remove();
+  readOn(rows[0]);
 };
 
 drawPeople();

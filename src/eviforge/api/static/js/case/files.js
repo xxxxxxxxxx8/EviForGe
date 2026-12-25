@@ -1,4 +1,4 @@
-import { base, busy, bytes, capital, clock, fill, find, make, marker, mayEdit, named, nothing, save, say, short } from '../base.js';
+import { base, busy, bytes, capital, clock, fill, find, make, marker, mayEdit, named, nothing, readOn, save, say, short } from '../base.js';
 import { address, ask, here, id, look } from './here.js';
 
 const PICTURES = /\.(png|jpe?g|gif|webp|bmp)$/i;
@@ -21,7 +21,7 @@ function text(value) {
 /** A table that grows by a hundred lines when somebody wants to see more. */
 function table(name, head, rows) {
   const body = make('tbody');
-  const more = make('button', { type: 'button', class: 'small', onclick: () => grow() });
+  const more = make('button', { type: 'button', class: 'small', onclick: () => { const first = body.rows.length; grow(); readOn(body.rows[first]); } });
   const grow = () => {
     body.append(...rows.slice(body.rows.length, body.rows.length + STEP).map(row => make('tr', {}, row.map(cell => make('td', {}, short(cell, 400))))));
     const rest = rows.length - body.rows.length;

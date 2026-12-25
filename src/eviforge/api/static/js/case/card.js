@@ -3,7 +3,7 @@ import { ask, chosen, failures, here, id, know, move, openFile } from './here.js
 
 const card = find('card').querySelector('.card');
 const [title, content] = card.children;
-let changed = () => {}, catalog = null, turn = 0;
+let changed = () => {}, catalog = null, unfolded = false, picked = null, turn = 0;
 
 /** Beside the panel the card is always open. On a phone it is one line that opens when it is wanted. */
 const beside = matchMedia('(min-width: 62rem)');
@@ -31,9 +31,9 @@ function result(item) {
 const examine = item => ({ currentTarget }) => busy(currentTarget, async () => { await ask(`/evidence/${item.id}/examine`, { method: 'POST' }); await changed(); });
 
 function runOne(item) {
-  const pick = make('select', { 'aria-label': 'Module' }, catalog.filter(({ requires_evidence }) => requires_evidence).map(({ name, description }) => make('option', { value: name }, `${name}: ${description}`)));
+  const pick = make('select', { 'aria-label': 'Module', data: { key: 'module' }, onchange: () => { picked = pick.value; } }, catalog.filter(({ requires_evidence }) => requires_evidence).map(({ name, description }) => make('option', { value: name, selected: name === picked }, `${name}: ${description}`)));
   const run = ({ currentTarget }) => busy(currentTarget, async () => { await ask('/jobs', { method: 'POST', json: { module: pick.value, evidence_id: item.id } }); say(`${pick.value} looks at exhibit ${item.number}`); await changed(); });
-  return make('details', { class: 'one' }, make('summary', { data: { key: 'one' } }, 'Run a single module'), make('div', { class: 'buttons' }, pick, make('button', { type: 'button', class: 'small', data: { key: 'run' }, onclick: run }, 'Run it')));
+  return make('details', { class: 'one', open: unfolded, ontoggle: ({ target }) => { unfolded = target.open; } }, make('summary', { data: { key: 'one' } }, 'Run a single module'), make('div', { class: 'buttons' }, pick, make('button', { type: 'button', class: 'small', data: { key: 'run' }, onclick: run }, 'Run it')));
 }
 
 async function exhibit(item) {
@@ -74,7 +74,6 @@ async function wholeCase() {
 
 export async function draw() {
   const item = chosen(), mine = turn += 1;
-  const open = content.querySelector('.one')?.open;
   let inside;
   try {
     inside = await (item ? exhibit(item) : wholeCase());
@@ -85,7 +84,6 @@ export async function draw() {
   find('card').setAttribute('aria-label', item ? 'The chosen exhibit' : 'The whole case');
   fill(title, item ? [marker(item.number), make('span', {}, 'About this exhibit')] : 'About the whole case');
   fill(content, inside);
-  if (open && content.querySelector('.one')) content.querySelector('.one').open = true;
 }
 
 export const listen = refresh => { changed = refresh; };
