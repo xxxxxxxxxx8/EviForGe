@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+import eviforge
 from eviforge.api.main import create_app
 from eviforge.config import ACK_TEXT
 
@@ -71,3 +72,9 @@ def test_a_case_name_cannot_leave_the_page_footer(client: TestClient) -> None:
     footer = re.search(r'@bottom-left \{ content: "([^"]*)"', page)[1]
     assert re.fullmatch(r"(\\[0-9a-f]{6})+", footer)
     assert "".join(chr(int(sign, 16)) for sign in footer.split("\\")[1:]).startswith('"; } body')
+
+
+def test_no_font_is_named_that_kali_replaces_by_symbols() -> None:
+    """Kali Linux answers to “Cascadia Mono” with a font of symbols. Firefox takes it, and hashes and addresses turn into empty lines."""
+    for file in ("api/static/app.css", "modules/report.html"):
+        assert "Cascadia" not in (Path(eviforge.__file__).parent / file).read_text(encoding="utf-8"), file

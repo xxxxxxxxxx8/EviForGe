@@ -28,7 +28,7 @@
   --good: #19663c;
   --shadow: 0 1px 2px rgb(21 25 28 / .16), 0 8px 24px -12px rgb(21 25 28 / .3);
   --head: "Barlow Condensed", "Arial Narrow", sans-serif;
-  --code: ui-monospace, "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --code: ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace;
   --stick: 0rem;
 }
 
