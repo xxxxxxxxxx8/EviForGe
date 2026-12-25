@@ -84,7 +84,7 @@ def _limit_memory() -> None:
     try:
         import resource
 
-        most = int(os.getenv("EVIFORGE_JOB_MAX_MB", "2048")) << 20
+        most = int(os.getenv("EVIFORGE_JOB_MAX_MB") or 2048) << 20
         resource.setrlimit(resource.RLIMIT_DATA, (most, most))
     except (ImportError, OSError, ValueError):
         pass
