@@ -156,7 +156,7 @@ async function addWindow() {
   const close = openWindow('Add evidence', [
     make('label', {}, 'Files from this computer', pick, make('small', {}, 'You can also drop them anywhere on the page. EviForge works on a copy and never touches the original.')),
     folder,
-    make('div', { class: 'buttons' }, make('button', { type: 'button', class: 'quiet', data: { close: '' } }, 'Close'))]);
+    make('div', { class: 'buttons' }, make('button', { type: 'button', data: { close: '' } }, 'Close'))]);
   pick.onchange = () => { const files = [...pick.files]; close(); takeUploads(files); };
   const bring = names => { close(); takeImports(names); };
   await busy(null, async () => {

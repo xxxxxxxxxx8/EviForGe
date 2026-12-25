@@ -104,7 +104,7 @@ button:disabled { opacity: .5; cursor: default; }
 label { display: block; font-weight: 500; }
 label small { font-weight: 400; }
 input, select, textarea { display: block; width: 100%; margin-top: .25rem; padding: .5rem .625rem; border: 1.5px solid var(--edge); border-radius: 3px; background: var(--sheet); color: inherit; font: inherit; font-weight: 400; }
-select { min-height: 2.6875rem; }
+select { min-height: 2.6875rem; text-overflow: ellipsis; }
 input::placeholder { color: var(--pencil); opacity: 1; }
 textarea { resize: vertical; }
 input[type="file"] { padding: .375rem; }
@@ -451,7 +451,8 @@ dialog::backdrop { background: rgb(10 14 18 / .6); }
 dialog[open] { animation: open .15s ease-out; }
 @keyframes open { from { opacity: 0; translate: 0 .5rem; } }
 dialog > * + *, dialog form > * + * { margin-top: 1rem; }
-dialog ul { max-height: 14rem; overflow: auto; }
+dialog ul { max-height: 16.25rem; overflow: auto; } /* half a row more than fits, so that one sees that it goes on */
+dialog ul + p { margin-top: .75rem; }
 dialog li { display: flex; gap: 1rem; justify-content: space-between; align-items: center; padding: .375rem .25rem .375rem 0; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
 dialog li > :first-child { min-width: 0; }
 #messages { position: fixed; z-index: 8; right: 1.5rem; bottom: 1.5rem; width: min(27rem, 100% - 3rem); max-height: calc(100dvh - 3rem); overflow: auto; }

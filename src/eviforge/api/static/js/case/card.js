@@ -91,12 +91,16 @@ export async function draw() {
 export const listen = refresh => { changed = refresh; };
 
 export function changeWindow(item) {
-  const close = formWindow({
+  const remove = isAdmin && make('button', { type: 'button', class: 'danger', onclick: () => { close(); deleteWindow(item); } }, 'Delete the case');
+  const close = formWindow(item.closed_at ? {
+    title: 'This case is closed', action: 'Open the case again', more: remove,
+    inside: make('p', {}, 'Its name, its exhibits and its findings stay as they are. Open it again to go on working on it.'),
+    save: () => closeCase(false),
+  } : {
     title: 'Change the case', action: 'Save',
     inside: [make('label', {}, 'Name', make('input', { name: 'name', required: true, maxLength: 200, value: item.name, autocomplete: 'off' })),
       make('label', {}, 'What is it about?', make('textarea', { name: 'note', rows: 5, maxLength: 20000 }, item.note ?? ''), make('small', {}, 'Stands on the first page of the report'))],
-    more: [make('button', { type: 'button', onclick: ({ currentTarget }) => busy(currentTarget, () => closeCase(!item.closed_at)) }, item.closed_at ? 'Open the case again' : 'Close the case'),
-      isAdmin && make('button', { type: 'button', class: 'danger', onclick: () => { close(); deleteWindow(item); } }, 'Delete the case')],
+    more: [make('button', { type: 'button', onclick: ({ currentTarget }) => busy(currentTarget, () => closeCase(true)) }, 'Close the case'), remove],
     save: async ({ name, note }) => { await ask('', { method: 'PATCH', json: { name, note } }); location.reload(); },
   });
 }
@@ -120,7 +124,7 @@ export function exportWindow() {
   formWindow({
     title: 'Export the case', action: 'Export',
     inside: [make('p', {}, 'You get one ZIP file with the report, the timeline, all results, the custody log and a list of checksums. The checksums show later whether anything was changed.'),
-      make('label', { class: 'tick' }, make('input', { type: 'checkbox', name: 'evidence' }), make('span', {}, 'Include the evidence files themselves', make('small', {}, `Adds ${bytes(here.exhibits.reduce((sum, item) => sum + item.size, 0))} before packing`)))],
+      isAdmin && make('label', { class: 'tick' }, make('input', { type: 'checkbox', name: 'evidence' }), make('span', {}, 'Include the evidence files themselves', make('small', {}, `Adds ${bytes(here.exhibits.reduce((sum, item) => sum + item.size, 0))} before packing`)))],
     save: async ({ evidence }) => { await save(`/api/cases/${id}/export?evidence=${Boolean(evidence)}`, `${find('name').textContent.trim()}.zip`); say('The export is being packed and goes to your downloads'); },
   });
 }
