@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}The API, EviForge{% endblock %}
+{% block main %}
+  <div class="page narrow">
+    <div class="head">
+      <div>
+        <h1>The API</h1>
+        <nav class="contents" aria-label="On this page">
+          {% for name, title, _ in parts %}
+          <a href="#{{ name }}">{{ title }}</a>
+          {% endfor %}
+        </nav>
+      </div>
+    </div>
+    <div class="sheet padded guide">
+      <section>
+        <p>Everything the pages do goes through these addresses, so you can write a script for it.</p>
+        <p>Sign in first: send <code>username</code> and <code>password</code> as a form to <code>/api/auth/token</code>. The answer holds an <code>access_token</code>. Send it along with every other request, in the header <code>Authorization: Bearer …</code></p>
+        <p>The same description for programs is at <a href="/api/openapi.json">/api/openapi.json</a>.</p>
+      </section>
+      {% for name, title, calls in parts %}
+      <section id="{{ name }}">
+        <h2>{{ title }}</h2>
+        {% for call in calls %}
+        <h3>{{ call.title }}</h3>
+        <p><code>{{ call.method }} {{ call.path }}</code></p>
+        {% if call.why %}
+        <p>{{ call.why }}</p>
+        {% endif %}
+        {% if call.fields %}
+        <dl class="facts">
+          {% for field in call.fields %}
+          <dt><code>{{ field.name }}</code></dt><dd>{{ field.kind }}{% if field.needed %}, needed{% endif %}</dd>
+          {% endfor %}
+        </dl>
+        {% endif %}
+        {% endfor %}
+      </section>
+      {% endfor %}
+    </div>
+  </div>
+{% endblock %}
