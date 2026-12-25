@@ -18,10 +18,13 @@ export function inWords(piece) {
   return time ? `${words}, ${hours(time)}` : words;
 }
 
+/** The end belongs to the range: from 02:1 to 02:3 means until 02:39. */
 export function rangeInWords(from, to) {
-  if (from === to) return inWords(from);
-  const [day, time] = to.split('T');
-  return `${inWords(from)} to ${time && from.startsWith(day) ? hours(time) : inWords(to)}`;
+  const [day, time] = to.split('T'), start = inWords(from);
+  if (!time) return from === to ? start : `${start} to ${inWords(to)}`;
+  const last = time.length === 2 ? `${time}:59` : time.length % 3 === 1 ? `${time}9` : time;
+  const end = from.startsWith(day) ? last : inWords(`${day}T${last}`);
+  return from.startsWith(day) && start.endsWith(` ${end}`) ? start : `${start} to ${end}`;
 }
 
 /** The next longer piece that holds the whole range, or nothing when that is everything. */
@@ -79,7 +82,7 @@ function drawBars() {
   const highest = Math.max(...pieces.map(piece => piece.count), 1);
   const parts = partsOf(unit, pieces);
   const reading = make('span', { class: 'reading', hidden: true });
-  const words = ({ at, count: number, worst }) => `${inWords(at)}: ${number ? count(number, 'event') : 'no event'}${worst ? `, ${worst} finding` : ''}`;
+  const words = ({ at, count: number, worst }) => `${rangeInWords(at, at)}: ${number ? count(number, 'event') : 'no event'}${worst ? `, ${worst} finding` : ''}`;
   const bars = make('div', { class: 'bars', role: 'toolbar', 'aria-label': 'Events over time. Shift and an arrow key choose a longer stretch' });
   const show = place => {
     [...bars.children].forEach((bar, number) => bar.classList.toggle('near', anchor === null ? number === place : place !== null && number >= Math.min(anchor, place) && number <= Math.max(anchor, place)));
