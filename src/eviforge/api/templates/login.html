@@ -5,7 +5,7 @@
 {% block look %}door{% endblock %}
 {% block main %}
   <div class="row" aria-hidden="true">{{ tent(1) }}{{ tent(2) }}{{ tent(3) }}</div>
-  <form class="sheet entrance" id="signIn" data-next="{{ next }}">
+  <form class="sheet entrance" id="signIn" method="post" data-next="{{ next }}">
     <h1>Sign in</h1>
     <label>Name <input name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" autofocus></label>
     <label>Password <input name="password" type="password" required autocomplete="current-password"></label>

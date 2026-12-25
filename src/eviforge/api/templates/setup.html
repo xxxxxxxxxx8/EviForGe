@@ -5,7 +5,7 @@
 {% block look %}door{% endblock %}
 {% block main %}
   <div class="row" aria-hidden="true">{{ tent(1) }}{{ tent(2) }}{{ tent(3) }}</div>
-  <form class="sheet entrance" id="setUp">
+  <form class="sheet entrance" id="setUp" method="post">
     <h1>Set up EviForge</h1>
     <p>Create the first account. It can manage the others.</p>
     <label>Name <input name="username" required minlength="3" maxlength="50" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus></label>

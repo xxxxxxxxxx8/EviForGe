@@ -148,6 +148,7 @@ export function onSubmit(form, work) {
     event.preventDefault();
     busy(form.querySelector('button:not([type="button"])'), () => work(values(form), form), form.querySelector('.wrong') ?? form.parentElement.querySelector('.wrong'));
   });
+  if ('early' in form.dataset) form.requestSubmit();
 }
 
 let windows = 0;
