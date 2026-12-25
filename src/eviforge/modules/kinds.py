@@ -26,7 +26,7 @@ OLE = Kind("Old Office document", "office", (".doc", ".xls", ".ppt", ".dot", ".x
 # What the streams inside an old Office container give away. The first one that is there decides.
 OLD_OFFICE = [
     ("EncryptedPackage", Kind("Locked Office document", "office", (".docx", ".docm", ".xlsx", ".xlsm", ".xlsb", ".pptx", ".pptm", ".dotx", ".xltx"))),
-    ("__properties_version1.0", Kind("Outlook message", "office", (".msg", ".oft"))),
+    ("__properties_version1.0", Kind("Outlook message", "mail", (".msg", ".oft"))),
     ("WordDocument", Kind("Old Word document", "office", (".doc", ".dot", ".wbk", ".wiz", ".rtf"))),
     ("Workbook", Kind("Old Excel workbook", "office", (".xls", ".xlt", ".xla", ".xlb", ".xlm", ".xlw"))),
     ("Book", Kind("Old Excel workbook", "office", (".xls", ".xlt", ".xla", ".xlb", ".xlm", ".xlw"))),
@@ -68,6 +68,7 @@ STARTS = [
     (b"dex\n", Kind("Android program", "program", (".dex",))),
     (b"\0asm", Kind("WebAssembly program", "program", (".wasm",))),
     (b"L\0\0\0\x01\x14\x02\0", Kind("Windows shortcut", "shortcut", (".lnk",))),
+    (b"!BDN", Kind("Outlook data file", "mail", (".pst", ".ost"))),
     (b"EVF\x09\x0d\x0a\xff\0", Kind("EnCase disk image", "image", (".e01",))),
     (b"KDMV", Kind("VMware disk", "image", (".vmdk",))),
     (b"QFI\xfb", Kind("QEMU disk", "image", (".qcow2", ".qcow"))),
@@ -102,6 +103,8 @@ HTML = Kind("Web page", "text", (".html", ".htm", ".hta", ".svg", ".php", ".asp"
 SCRIPT = Kind("Script", "script", (".sh", ".py", ".pl", ".rb", ".js", ".php", ".ps1", ".bat", ".cmd", ".vbs", ".lua"))
 TEXT = Kind("Text", "text")
 
+# The line in front of every mail in a mailbox. Thunderbird leaves it empty.
+MAIL_MARK = r"From (?:\S.*\d:\d\d.*\d{4}.*|\s*)\n(?:[!-9;-~]+:|>From )"
 HEADER = re.compile(r"^(Return-Path|Received|From|To|Subject|Date|Message-ID|MIME-Version|Delivered-To|DKIM-Signature):", re.I | re.M)
 SYSLOG = re.compile(r"^(?:<\d+>)?(?:[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S*) \S+ [\w./()-]+(?:\[\d+\])?:", re.M)
 ACCESS = re.compile(r'^\S+ \S+ \S+ \[\d\d/[A-Z][a-z]{2}/\d{4}:\d\d:\d\d:\d\d [+-]\d{4}\] "', re.M)
@@ -259,7 +262,7 @@ def _written(head: bytes, suffix: str) -> Kind:
     if text is None:
         return UNKNOWN
     first = text.lstrip()[:3000]
-    if re.match(r"From \S+.*\d{4}\r?\n", first):
+    if re.match(MAIL_MARK, first):
         return MAILBOX
     headers = {match.lower() for match in HEADER.findall(re.split(r"\r?\n\r?\n", first)[0])}
     if len(headers) >= 3 and (headers - {"from", "to", "subject"} or suffix in {".eml", ".emlx", ".mht"}):
