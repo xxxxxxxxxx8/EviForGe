@@ -78,7 +78,16 @@ def enqueue_job(session: Session, settings: Settings, case_id: str, tool_name: s
 
 
 def _give(queue: Queue, job_id: str) -> str:
-    return queue.enqueue("eviforge.worker.execute_module_task", job_id, job_timeout="2h").id
+    return queue.enqueue("eviforge.worker.execute_module_task", job_id, job_timeout=_patience()).id
+
+
+def _patience() -> int:
+    """After so many seconds the worker of Redis kills a job, and -1 means never. The limit of the module comes first. The two hours are for the rest: reading the file and writing down the results."""
+    try:
+        limit = int(os.getenv("EVIFORGE_JOB_TIMEOUT_SECONDS", "900"))
+    except ValueError:
+        limit = 900
+    return limit + 2 * 60 * 60 if limit > 0 else -1
 
 
 def hand_over() -> None:
