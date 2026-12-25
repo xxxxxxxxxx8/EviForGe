@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -98,16 +99,20 @@ def _switched_on(name: str) -> bool:
 def _facecheck() -> dict[str, Any]:
     """The removal service of FaceCheck counts only when somebody set it up and it answers."""
     url, key = os.getenv("EVIFORGE_FACECHECK_API_URL", "").strip(), os.getenv("EVIFORGE_FACECHECK_API_KEY", "").strip()
-    about = {"id": "facecheck_remove", "name": "FaceCheck, remove my photos", "category": "photo_removal", "provider": "facecheck", "action_type": "remove_my_photos", "url": url or None}
+    about = {"id": "facecheck_remove", "name": "FaceCheck, remove my photos", "category": "photo_removal", "provider": "facecheck", "action_type": "remove_my_photos",
+             # Everybody who is signed in sees this. A password or a token in the address is not for them.
+             "url": re.sub(r"(?<=//)[^/?#]*@|[?#].*", "", url) or None}
     if not _switched_on("EVIFORGE_ENABLE_FACECHECK_SERVICE"):
         return {**about, "available": False, "reason": "disabled"}
     if not url or not key:
         return {**about, "available": False, "reason": "missing_api_config"}
     try:
-        code = requests.get(url, headers={"Authorization": f"Bearer {key}", "X-API-Key": key}, timeout=4).status_code
+        # The key is for this address and not for one that the answer names.
+        code = requests.get(url, headers={"Authorization": f"Bearer {key}", "X-API-Key": key}, timeout=4, allow_redirects=False).status_code
     except requests.RequestException as error:
-        return {**about, "available": False, "reason": "probe_failed", "details": str(error)}
-    return {**about, "available": 200 <= code < 400, "reason": "ok" if 200 <= code < 400 else "probe_failed", "details": f"HTTP {code}"}
+        return {**about, "available": False, "reason": "probe_failed", "details": type(error).__name__}
+    fine, moved = 200 <= code < 300, ". It sends us to another address. Enter that one, if it is right" if 300 <= code < 400 else ""
+    return {**about, "available": fine, "reason": "ok" if fine else "probe_failed", "details": f"HTTP {code}{moved}"}
 
 
 @router.get("/osint/tools-data")
