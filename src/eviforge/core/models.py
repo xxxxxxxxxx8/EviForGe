@@ -45,6 +45,8 @@ class Case(Base):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, nullable=False)
+    # The newest line of the custody log. A log that ends with anything else was changed.
+    custody_last: Mapped[str | None] = mapped_column(Text, nullable=True, deferred=True)
 
 
 class Evidence(Base):

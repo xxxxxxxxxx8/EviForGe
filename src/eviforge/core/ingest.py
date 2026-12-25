@@ -27,6 +27,13 @@ def calculate_hashes(file_path: Path) -> tuple[str, str]:
     return md5.hexdigest(), sha256.hexdigest()
 
 
+def remove_folder(folder: Path) -> None:
+    """Windows does not delete read-only files, and stored copies are read-only."""
+    for path in folder.rglob("*") if os.name == "nt" else []:
+        path.chmod(0o600)
+    shutil.rmtree(folder, ignore_errors=True)
+
+
 def ingest_file(
     session: Session,
     settings: Settings,
@@ -36,25 +43,31 @@ def ingest_file(
     filename: str | None = None,
     origin: str | None = None,
 ) -> Evidence:
-    """Copy a file into the vault, prove that the copy is identical, and write down who did it. The caller commits."""
+    """Copy a file into the vault, prove that the copy is identical, and write down who did it. If any of it fails, nothing stays behind."""
     if not source_path.exists():
         raise FileNotFoundError(f"Source file not found: {source_path}")
     filename = filename or source_path.name
     number = str(uuid.uuid4())
     folder = settings.vault_dir / case_id / "evidence" / number
     folder.mkdir(parents=True, exist_ok=True)
-    copy = folder / filename
+    try:
+        return _store(session, settings, case_id, source_path, folder / filename, number, user, origin)
+    except BaseException:
+        session.rollback()
+        remove_folder(folder)
+        raise
 
+
+def _store(session: Session, settings: Settings, case_id: str, source_path: Path, copy: Path, number: str, user: str, origin: str | None) -> Evidence:
     shutil.copyfile(source_path, copy)
     known = source_path.stat()
     os.utime(copy, (known.st_atime, known.st_mtime))
     try:
-        copy.chmod(0o444)
+        copy.chmod(0o440)
     except OSError:
         pass
     before, after = calculate_hashes(source_path), calculate_hashes(copy)
     if before != after:
-        shutil.rmtree(folder, ignore_errors=True)
         raise ValueError("The copy is not identical to the file. Nothing was added. Check the disk and try again.")
 
     md5, sha256 = after
@@ -65,11 +78,12 @@ def ingest_file(
     remember_values(session, case_id, number, "ingest", {("md5", md5), ("sha256", sha256)})
     watch(session, case_id)
 
-    log_action(session, case_id, user, "Evidence Ingested", f"File: {filename}, SHA256: {sha256}, UUID: {number}")
+    log_action(session, case_id, user, "Evidence Ingested", f"File: {copy.name}, SHA256: {sha256}, UUID: {number}")
     append_entry(
         settings.vault_dir / case_id / "chain_of_custody.log",
         actor=user,
         action="evidence.ingest",
-        details={"evidence_id": number, "filename": filename, "source": origin or str(source_path), "vault_relpath": place, "size": known.st_size, "sha256": sha256, "md5": md5},
+        details={"evidence_id": number, "filename": copy.name, "source": origin or str(source_path), "vault_relpath": place, "size": known.st_size, "sha256": sha256, "md5": md5},
+        session=session,
     )
     return evidence
