@@ -19,6 +19,7 @@ from eviforge.desktop_backend import DesktopBackend
 from eviforge.modules.base import count
 from eviforge.modules.reports import LEVELS, bytes_in_words, clock
 from eviforge.ui.look import DARK, colour, draw_tent, font, safe, shape, turn_light
+from eviforge.ui.rule import dates, in_words, parts
 
 
 class Errands(QObject):
@@ -97,7 +98,6 @@ class Exhibit(QAbstractButton):
     def paintEvent(self, _) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(0, 56, 136, 86, QColor(colour["floor"]))
         if self.chosen:
             glow = QRadialGradient(68, 44, 66)
             glow.setColorAt(0, QColor(colour["glow"]))
@@ -128,6 +128,13 @@ class Exhibit(QAbstractButton):
             painter.drawRect(2, 2, 132, 138)
 
 
+class Bench(QWidget):
+    """One floor for all markers. It goes on where they end."""
+
+    def paintEvent(self, _) -> None:
+        QPainter(self).fillRect(0, 56, self.width(), self.height() - 56, QColor(colour["floor"]))
+
+
 class Scale(QWidget):
     """How many events happened when. The colour is the worst finding of that moment."""
 
@@ -136,11 +143,13 @@ class Scale(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.pieces: list[dict[str, Any]] = []
+        self.rule: list[tuple[str, int]] = []
         self.setFixedHeight(78)
         self.setMouseTracking(True)
 
     def show_pieces(self, scale: dict[str, Any]) -> None:
         self.pieces = scale["pieces"]
+        self.rule = parts(scale["unit"], [piece["at"] for piece in self.pieces]) if self.pieces else []
         self.setAccessibleName(f"Time scale with {count(sum(piece['count'] for piece in self.pieces), 'event')}")
         self.setVisible(bool(self.pieces))
         self.update()
@@ -151,7 +160,7 @@ class Scale(QWidget):
 
     def mouseMoveEvent(self, event) -> None:
         piece = self._at(event.position().x())
-        self.setToolTip(f"{piece['at'].replace('T', ' ')}, {count(piece['count'], 'event')}" if piece else "")
+        self.setToolTip(f"{in_words(piece['at'])}: {count(piece['count'], 'event')}" if piece else "")
 
     def mousePressEvent(self, event) -> None:
         if piece := self._at(event.position().x()):
@@ -162,17 +171,17 @@ class Scale(QWidget):
             return
         painter, wide = QPainter(self), self.width() / len(self.pieces)
         most = max(piece["count"] for piece in self.pieces) or 1
-        ink, free = QColor(colour["ink"]), 0.0
-        painter.setFont(font(13))
+        ink, at = QColor(colour["ink"]), 0
         for number, piece in enumerate(self.pieces):
-            x, tall = number * wide, 44 * max(0.12, (piece["count"] / most) ** 0.5) if piece["count"] else 0
-            painter.fillRect(QRectF(x, 46 - tall, max(1.0, wide - 2), tall), QColor(colour[piece["worst"] or "edge"]))
-            painter.fillRect(QRectF(x, 46, wide + 1, 8), ink if (number // 10) % 2 == 0 else QColor(colour["sheet"]))
-            if number % 10 == 0 and x >= free:
-                label = piece["at"].replace("T", " ")
-                painter.setPen(QColor(colour["pencil"]))
-                painter.drawText(QRectF(x, 56, 200, 18), Qt.AlignmentFlag.AlignLeft, label)
-                free = x + painter.fontMetrics().horizontalAdvance(label) + 24
+            tall = 44 * max(0.12, (piece["count"] / most) ** 0.5) if piece["count"] else 0
+            painter.fillRect(QRectF(number * wide, 46 - tall, max(1.0, wide - 2), tall), QColor(colour[piece["worst"] or "edge"]))
+        for number, (_, span) in enumerate(self.rule):
+            painter.fillRect(QRectF(at * wide, 46, span * wide + 1, 8), QColor(colour["sheet"]) if number % 2 else ink)
+            at += span
+        painter.setFont(font(13))
+        painter.setPen(QColor(colour["pencil"]))
+        for x, text in dates(self.rule, self.width(), painter.fontMetrics().horizontalAdvance):
+            painter.drawText(round(x), 57 + painter.fontMetrics().ascent(), text)
         painter.setPen(ink)
         painter.drawRect(QRectF(0, 46, self.width() - 1, 8))
 
@@ -246,15 +255,15 @@ class MainWindow(QMainWindow):
         column.addLayout(head)
         self.note = words("", "quiet", wrap=True)
         column.addWidget(self.note)
-        bench, self.bench = QWidget(), QHBoxLayout()
+        bench, self.bench = Bench(), QHBoxLayout()
         bench.setLayout(self.bench)
+        self.bench.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.bench.setContentsMargins(0, 0, 0, 0)
         self.bench.setSpacing(0)
         scene = QScrollArea(widgetResizable=True)
         scene.setFrameShape(QFrame.Shape.NoFrame)
         scene.setFixedHeight(160)
         scene.setWidget(bench)
-        bench.setObjectName("page")
         column.addWidget(scene)
         self.scale = Scale()
         self.scale.chosen.connect(self.jump_to)
