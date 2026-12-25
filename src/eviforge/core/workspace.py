@@ -27,7 +27,7 @@ from eviforge.core.db import create_session_factory, get_setting, utcnow
 from eviforge.core.models import AuditLog, Case, Event, Evidence, Finding, FindingSeverity, FindingStatus, Job, JobStatus
 from eviforge.core.private import close_to_others
 from eviforge.core.problem import Problem
-from eviforge.core.running import close_lost, give_up
+from eviforge.core.running import at_work, close_lost, give_up
 from eviforge.modules.base import moment
 from eviforge.modules.kinds import recognise
 from eviforge.modules.reports import LEVELS
@@ -223,7 +223,7 @@ class Workspace:
     # Examining
 
     def to_do(self, case_id: str, evidence_id: str, again: bool = False) -> list[str]:
-        """The modules that fit this exhibit and have not finished with it yet."""
+        """The modules that fit this exhibit and have not finished with it yet. What a killed command left waiting is among them."""
         from eviforge.worker import plan
 
         close_lost()
@@ -233,8 +233,15 @@ class Workspace:
             if not copy.is_file():
                 raise Problem(f"The stored copy is gone: {copy}")
             done = (*BUSY, *(() if again else (JobStatus.COMPLETED,)))
-            known = {name for (name,) in db.query(Job.tool_name).filter(Job.evidence_id == evidence_id, Job.status.in_(done))}
+            known = {name for (name,) in db.query(Job.tool_name).filter(Job.evidence_id == evidence_id, Job.status.in_(done))} - self._left(db, case_id, evidence_id).keys()
         return [name for name in plan(recognise(copy)) if name not in known]
+
+    def _left(self, db: Session, case_id: str, evidence_id: str | None) -> dict[str, Job]:
+        """Jobs that wait for a process of ours. The command that wrote them down may have been killed, so whoever comes next takes them along. If it is still alive, the two share the work, and every job runs once."""
+        from eviforge.core.jobs import OURS
+
+        rows = db.query(Job).filter(Job.case_id == case_id, Job.evidence_id == evidence_id, Job.status == JobStatus.PENDING, Job.rq_job_id.startswith(OURS))
+        return {row.tool_name: row for row in rows if json.loads(row.params_json or "{}").keys() <= {"actor", "evidence_id"}}
 
     def queue(self, case_id: str, evidence_id: str | None, modules: list[str], options: dict[str, Any] | None = None, *, chosen: bool = False) -> list[dict[str, Any]]:
         """Write jobs down. The ones without Redis have ours=True and somebody has to run them."""
@@ -243,13 +250,14 @@ class Workspace:
         with self.session() as db:
             self._must_be_open(db, case_id)
             more = {"evidence_id": evidence_id} if evidence_id else {}
-            jobs = [enqueue_job(db, self.settings, case_id, name, {**(options or {}), **more, "actor": self.user}) for name in modules]
+            left = {} if options else self._left(db, case_id, evidence_id)
+            jobs = [left.get(name) or enqueue_job(db, self.settings, case_id, name, {**(options or {}), **more, "actor": self.user}) for name in modules]
             if chosen:
                 for job in jobs:
                     self.note_down(db, "job.enqueue", case_id=case_id, evidence_id=evidence_id, job_id=job.id, custody=True, module=job.tool_name)
             elif jobs:
                 self.note_down(db, "evidence.examine", case_id=case_id, evidence_id=evidence_id, custody=True, modules=modules)
-            return [{"id": job.id, "module": job.tool_name, "evidence_id": evidence_id, "ours": (job.rq_job_id or "").startswith(OURS)} for job in jobs]
+            return [{"id": job.id, "module": job.tool_name, "evidence_id": evidence_id, "ours": (job.rq_job_id or "").startswith(OURS), "new": job not in left.values()} for job in jobs]
 
     def run(self, jobs: list[dict[str, Any]], tell: Callable[[dict[str, Any]], None] = lambda job: None) -> list[dict[str, Any]]:
         """Run jobs here, several at once, and come back when all of them are done. Every job is passed on with its status, summary and error."""
@@ -301,13 +309,17 @@ class Workspace:
                 "error": row.error_message, "findings": about.get("findings", 0), "output_files": json.loads(row.output_files_json or "[]")}
 
     def _give_up(self, jobs: list[dict[str, Any]]) -> None:
-        """After Ctrl+C nobody works on these any more. What had not begun is taken back, so that examining goes on there later."""
+        """After Ctrl+C nobody works on these any more. What had not begun is taken back, so that examining goes on there later. What another command wrote down or works on stays."""
+        new = {job["id"] for job in jobs if job["new"]}
         with self.session() as db:
             for row in db.query(Job).filter(Job.id.in_([job["id"] for job in jobs]), Job.status.in_(BUSY)).all():
                 if row.status == JobStatus.PENDING:
-                    db.delete(row)
-                else:
-                    give_up(db, self.settings, row, "Somebody stopped this. Start it again.")
+                    if row.id in new:
+                        db.delete(row)
+                    continue
+                with at_work(self.settings, row) as free:
+                    if free is not False:
+                        give_up(db, self.settings, row, "Somebody stopped this. Start it again.")
             db.commit()
 
     def results(self, evidence_id: str) -> list[dict[str, Any]]:
