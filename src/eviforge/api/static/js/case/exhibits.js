@@ -113,6 +113,7 @@ function send(file) {
   return new Promise((done, failed) => {
     const post = new XMLHttpRequest();
     post.open('POST', `${base}/api/cases/${id}/evidence/upload`);
+    post.setRequestHeader('X-EviForge', '1');
     post.responseType = 'json';
     post.upload.onprogress = ({ loaded, total }) => { file.share = loaded / total; draw(); };
     post.onload = () => (post.status === 200 ? done(post.response) : failed(Object.assign(new Error(post.response?.detail ?? `the server answered with error ${post.status}`), { status: post.status })));
