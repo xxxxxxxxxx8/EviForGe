@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from eviforge.api.deps import Admin, Db, note_down
 from eviforge.core.auth import ack_dependency, hash_new, require_roles
@@ -23,7 +23,7 @@ ALLOWED_SETTINGS = {
 
 class UserCreate(BaseModel):
     username: str
-    password: str
+    password: str = Field(min_length=1)
     role: Role = "analyst"
     is_active: bool = True
 
@@ -34,11 +34,11 @@ class UserUpdate(BaseModel):
 
 
 class PasswordReset(BaseModel):
-    password: str
+    password: str = Field(min_length=1)
 
 
 class SettingsUpdate(BaseModel):
-    values: dict[str, int | None]
+    values: dict[Annotated[str, Field(max_length=50)], int | None]
 
 
 def _strong(password: str) -> str:
