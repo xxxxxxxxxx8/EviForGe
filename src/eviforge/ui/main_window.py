@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QFrame, QHBoxLayout
 from eviforge.config import ACK_TEXT
 from eviforge.desktop_backend import DesktopBackend
 from eviforge.modules.base import count
+from eviforge.modules.names import safe_name
 from eviforge.modules.reports import LEVELS, bytes_in_words, clock
 from eviforge.ui.look import DARK, colour, draw_tent, font, safe, shape, turn_light
 
@@ -252,7 +253,7 @@ class MainWindow(QMainWindow):
         timeline, inside = QWidget(), QVBoxLayout()
         timeline.setLayout(inside)
         inside.setContentsMargins(0, 0, 0, 0)
-        self.search = QLineEdit(placeholderText="Only events with this text", clearButtonEnabled=True)
+        self.search = QLineEdit(placeholderText="Only events with this text", clearButtonEnabled=True, acceptDrops=False)
         self.search.returnPressed.connect(self.refresh)
         self.events = QListWidget()
         self.events.setAccessibleName("Timeline")
@@ -280,6 +281,8 @@ class MainWindow(QMainWindow):
 
     def show_cases(self) -> None:
         self.case = self.evidence = None
+        self.calm = f"Cases are kept in {self.backend.settings.data_dir}"
+        self.status.setText(self.calm)
         self.clock.stop()
         self.pages.setCurrentIndex(0)
         self.errands.ask(lambda: self.backend.cases() if self.backend.exists() else [], self._fill_cases)
@@ -307,7 +310,8 @@ class MainWindow(QMainWindow):
     def _fill_case(self, stand: dict[str, Any]) -> None:
         running = sum(item["running"] for item in stand["exhibits"])
         self.clock.start() if running else self.clock.stop()
-        self.status.setText(f"Examining, {count(running, 'module')} to go" if running else f"{count(len(stand['exhibits']), 'exhibit')}. All times are UTC. An asterisk marks a time that was stored without its time zone.")
+        self.calm = f"Examining, {count(running, 'module')} to go" if running else f"{count(len(stand['exhibits']), 'exhibit')}. All times are UTC. An asterisk marks a time that was stored without its time zone."
+        self.status.setText(self.calm)
         if stand == self.shown:
             return
         before, self.shown = self.shown, stand
@@ -434,27 +438,46 @@ class MainWindow(QMainWindow):
         if not files or not case or not self.allowed():
             return
         self.status.setText(f"Copying and hashing {count(len(files), 'file')}")
+        self.errands.ask(lambda: self.backend.add_all(case, files), self._added)
 
-        def work() -> None:
-            added = []
-            try:
-                for path in files:
-                    added.append(self.backend.add(case, path)["id"])
-            finally:
-                self.backend.examine(case, added)
-        self.errands.ask(work, lambda _: self.refresh())
+    def _added(self, problems: list[str]) -> None:
+        self.refresh()
+        if problems:
+            more = [f"There are {len(problems) - 5} more."] if len(problems) > 5 else []
+            self.tell(f"{count(len(problems), 'file')} not added", "\n\n".join([safe(problem) for problem in problems[:5]] + more), QMessageBox.Icon.Warning)
 
     def open_report(self) -> None:
         case = self.case
-        self.errands.ask(lambda: self.backend.report(case), lambda path: QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))))
+        self.status.setText("Writing the report")
+        self.errands.ask(lambda: self.backend.report(case), self._show_report)
+
+    def _show_report(self, path: Path) -> None:
+        self.refresh()
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            self.tell("The report is ready", f"No program here opens it by itself. It is in {path}")
 
     def export(self) -> None:
-        case = self.case
-        name, _ = QFileDialog.getSaveFileName(self, "Export the case", "case.zip", "ZIP (*.zip)")
-        if name:
-            whole = QMessageBox.question(self, "Export the case", "Include the copies of the evidence?") == QMessageBox.StandardButton.Yes
+        from eviforge.core.export import file_name
+
+        if not self.shown:
+            return
+        case, asked = self.case, QMessageBox(QMessageBox.Icon.Question, "Export the case", "The export is one ZIP with the report, all results and the custody log. Should it contain the copies of the evidence too?", QMessageBox.StandardButton.Cancel, self)
+        whole, results = asked.addButton("With the evidence", QMessageBox.ButtonRole.YesRole), asked.addButton("Only the results", QMessageBox.ButtonRole.NoRole)
+        asked.exec()
+        if asked.clickedButton() not in (whole, results):
+            return
+        evidence = asked.clickedButton() is whole
+        dialog = QFileDialog(self, "Export the case", file_name(self.shown["case"]["name"]), "ZIP (*.zip)")
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setDefaultSuffix("zip")
+        if dialog.exec():
+            target = Path(dialog.selectedFiles()[0])
             self.status.setText("Writing the export")
-            self.errands.ask(lambda: self.backend.export(case, Path(name), whole), lambda made: self.status.setText(f"The export is in {made['path']}. Check it with: eviforge verify"))
+            self.errands.ask(lambda: self.backend.export(case, target, evidence), self._exported)
+
+    def _exported(self, made: dict[str, Any]) -> None:
+        self.refresh()
+        self.tell("The export is ready", f"It is in {made['path']}, {bytes_in_words(made['size'])}.\n\nThe command \"eviforge verify\" checks at any time that nobody has changed it.")
 
     def look_inside(self, item: QListWidgetItem | None, *_) -> None:
         if item:
@@ -464,7 +487,9 @@ class MainWindow(QMainWindow):
     def save_copy(self) -> None:
         if item := self.files.currentItem():
             source = item.data(Qt.ItemDataRole.UserRole)
-            target, _ = QFileDialog.getSaveFileName(self, "Save a copy", Path(source).name)
+            row = next(row for row in self.shown["files"] if row["path"] == source)
+            name = row["name"] if row["recovered"] or not row["number"] else f"exhibit-{row['number']}-{row['name']}"
+            target, _ = QFileDialog.getSaveFileName(self, "Save a copy", safe_name(name))
             if target:
                 self.errands.ask(lambda: self.backend.save_copy(source, target), lambda _: self.status.setText(f"Saved as {target}"))
 
@@ -472,6 +497,12 @@ class MainWindow(QMainWindow):
         self.refresh()
         box = QMessageBox(QMessageBox.Icon.Warning, "That did not work", text, QMessageBox.StandardButton.Ok, self)
         box.setTextFormat(Qt.TextFormat.PlainText)
+        box.open()
+
+    def tell(self, title: str, text: str, sign: QMessageBox.Icon = QMessageBox.Icon.Information) -> None:
+        box = QMessageBox(sign, title, text, QMessageBox.StandardButton.Ok, self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard)
         box.open()
 
     def switch_light(self) -> None:
@@ -484,12 +515,17 @@ class MainWindow(QMainWindow):
         self.light.setText("Turn the light on" if colour["wall"] == DARK["wall"] else "Turn the light off")
 
     def dragEnterEvent(self, event) -> None:
-        if event.mimeData().hasUrls():
+        if any(url.isLocalFile() for url in event.mimeData().urls()):
             event.acceptProposedAction()
             self.status.setText("Let go to add this to the case" if self.case else "Let go to open a case with this")
 
+    def dragLeaveEvent(self, event) -> None:
+        self.status.setText(self.calm)
+
     def dropEvent(self, event) -> None:
         files = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
+        event.acceptProposedAction()
+        self.status.setText(self.calm)
         QTimer.singleShot(0, lambda: self.add(files) if self.case else self.new_case(files))
 
     def sizeHint(self) -> QSize:
