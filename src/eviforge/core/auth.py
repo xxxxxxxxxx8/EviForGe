@@ -24,6 +24,7 @@ ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60
 USERNAME_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{1,48}[a-zA-Z0-9]")
 SHORTEST_PASSWORD = 12
+LONGEST_PASSWORD = 4096
 ROLES = {"admin": "does everything", "analyst": "works on cases", "viewer": "only reads"}
 
 # These were printed in earlier versions of this repository, so everyone knows them.
@@ -64,8 +65,11 @@ def secret_key() -> str:
     return _own_key(settings.data_dir / "secret.key")
 
 
-def verify_password(plain_password, hashed_password):
-    return pwd_context.verify(plain_password, hashed_password)
+def verify_password(plain_password: str, hashed_password: str | None) -> bool:
+    """Whether a password fits. None stands for a name that nobody has: it takes just as long, or the time would tell which names exist."""
+    if len(plain_password) > LONGEST_PASSWORD:
+        return False
+    return pwd_context.verify(plain_password, hashed_password) if hashed_password else pwd_context.dummy_verify()
 
 def get_password_hash(password):
     return pwd_context.hash(password)
@@ -185,6 +189,8 @@ def new_user(session: Session, name: str, password: str, role: str) -> User:
 def hash_new(password: str) -> str:
     if len(password) < SHORTEST_PASSWORD:
         raise ValueError(f"Password too short (min {SHORTEST_PASSWORD} chars)")
+    if len(password) > LONGEST_PASSWORD:
+        raise ValueError(f"Password too long (max {LONGEST_PASSWORD} chars)")
     return get_password_hash(password)
 
 

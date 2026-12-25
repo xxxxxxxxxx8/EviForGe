@@ -35,7 +35,9 @@ AUDIT = {
     "case.sample": "Opened the sample case", "case.delete": "Deleted the case “{name}”", "case.report": "Opened the report", "evidence.upload": "Added {filename}", "evidence.note": "Changed the note about {filename}",
     "event.remove": "Took “{what}” off the timeline", "artifact.download": "Opened {path}", "privacy.request": "Wrote down a request to {provider}", "privacy.change": "Changed a request to {provider}",
     "privacy.attachment": "Attached {filename} to a request",
+    "auth.refused": "Typed a wrong password for {username}", "auth.unknown": "Tried to sign in with a name that nobody has",
 }
+REFUSED = ("auth.refused", "auth.unknown")
 
 
 def _user(request: Request) -> User | None:
@@ -148,7 +150,9 @@ def settings(request: Request, db: Db):
     if user.role != "admin":
         return lost(request, "This page is for administrators", "Ask an administrator of this workspace to change the settings for you.", 403)
     where = load_settings()
-    log = db.query(AuditLog).order_by(AuditLog.ts.desc()).limit(100).all()
+    # Whoever tries passwords for hours must not push everything else off the page.
+    log = [row for wanted, most in ((AuditLog.action.not_in(REFUSED), 100), (AuditLog.action.in_(REFUSED), 20)) for row in db.query(AuditLog).filter(wanted).order_by(AuditLog.ts.desc()).limit(most)]
+    log.sort(key=lambda row: row.ts, reverse=True)
     ack = get_setting(db, "authorization_ack")
     return show(request, "settings.html", user=user, log=_audit_in_words(log, db), confirmed=f"{ack['actor']} on {datetime.fromisoformat(ack['ts']):%Y-%m-%d}" if ack else None,
                 places={"Data": where.data_dir, "Evidence": where.vault_dir, "Database": without_password(where.database_url), "Job queue": without_password(where.redis_url)})
