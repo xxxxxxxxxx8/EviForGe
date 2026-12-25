@@ -130,12 +130,17 @@ def threads(session: Session, case_id: str, limit: int = 200) -> list[dict[str, 
         select(Entity.type, Entity.value, func.count(func.distinct(Entity.evidence_id)).label("places"))
         .where(Entity.case_id == case_id).group_by(Entity.type, Entity.value).having(func.count(func.distinct(Entity.evidence_id)) > 1)
     ).all()
-    found = []
-    for kind, value, places in rows:
-        if is_ordinary({"url": host_of(value), "email": value.rsplit("@", 1)[-1]}.get(kind, value)):
-            continue
-        where = [row for (row,) in session.execute(select(Entity.evidence_id).where(Entity.case_id == case_id, Entity.type == kind, Entity.value == value).distinct())]
-        found.append({"type": kind, "value": value, "count": places, "evidence": where, "outside": is_outside(value) if kind == "ip" else True})
     order = {"ip": 0, "domain": 1, "email": 2, "url": 3}
-    found.sort(key=lambda item: (not item["outside"], -item["count"], order.get(item["type"], 4), item["value"]))
-    return found[:limit]
+    found = {True: [], False: []}
+    for kind, value, places in sorted(rows, key=lambda row: (-row.places, order.get(row.type, 4), row.value)):
+        if is_ordinary(host_of(value) if kind == "url" else value.rsplit("@", 1)[-1] if kind == "email" else value):
+            continue
+        outside = is_outside(value) if kind == "ip" else True
+        found[outside].append({"type": kind, "value": value, "count": places, "evidence": [], "outside": outside})
+        if len(found[True]) == limit:
+            break
+    # A big case shares many thousands of values. Where they are is only asked for the ones that are shown.
+    shown = (found[True] + found[False])[:limit]
+    for item in shown:
+        item["evidence"] = [row for (row,) in session.execute(select(Entity.evidence_id).where(Entity.case_id == case_id, Entity.type == item["type"], Entity.value == item["value"]).distinct())]
+    return shown
