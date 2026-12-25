@@ -91,7 +91,7 @@ export function make(tag, about = {}, ...inside) {
     else if (name === 'data') Object.assign(node.dataset, value);
     else if (name === 'vars') Object.entries(value).forEach(([key, number]) => node.style.setProperty(`--${key}`, number));
     else if (name === 'class') node.className = value;
-    else if (name in node && !name.includes('-')) node[name] = value;
+    else if (name in node && name !== 'list' && !name.includes('-')) node[name] = value; // the property `list` can only be read
     else node.setAttribute(name, value === true ? '' : value);
   }
   node.append(...real(inside));
