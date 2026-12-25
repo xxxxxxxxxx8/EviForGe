@@ -21,6 +21,7 @@ from eviforge.desktop_backend import DesktopBackend
 from eviforge.modules.base import count
 from eviforge.modules.names import safe_name
 from eviforge.modules.reports import LEVELS, bytes_in_words, clock
+from eviforge.ui.lists import FindingRow, Rows, Sheet
 from eviforge.ui.look import DARK, colour, draw_tent, font, safe, shape, turn_light
 from eviforge.ui.rule import dates, in_words, parts
 
@@ -345,7 +346,7 @@ class MainWindow(QMainWindow):
         scene.setWidget(bench)
         column.addWidget(scene)
         self.scale = Scale()
-        self.scale.chosen.connect(self.jump_to)
+        self.scale.chosen.connect(lambda moment: (self.tabs.setCurrentIndex(1), self.jump_to(moment)))
         column.addWidget(self.scale)
         self.only = button("Show the whole case", lambda: self.choose(None), "quiet")
         column.addWidget(self.only, 0, Qt.AlignmentFlag.AlignLeft)
@@ -357,23 +358,41 @@ class MainWindow(QMainWindow):
         line.addStretch()
         column.addWidget(self.gap)
         self.tabs = QTabWidget()
-        self.findings, rows = QVBoxLayout(), QWidget()
-        rows.setLayout(self.findings)
-        sheet = QScrollArea(widgetResizable=True, objectName="sheet")
-        sheet.setWidget(rows)
-        timeline, inside = QWidget(), QVBoxLayout()
+        findings, beside, right, actions = QSplitter(), QWidget(), QVBoxLayout(), QHBoxLayout()
+        beside.setLayout(right)
+        right.setContentsMargins(6, 0, 0, 0)
+        self.findings, self.finding_sheet = Rows("Findings"), Sheet("Choose a finding to read all about it.")
+        self.findings.setItemDelegate(FindingRow(self.findings))
+        self.findings.currentItemChanged.connect(self.show_finding)
+        self.steps = {status: button(name, partial(self.judge, status)) for name, status in (("Confirm", "confirmed"), ("Dismiss", "dismissed"), ("Open again", "open"))}
+        self.add_note = button("Add a note", lambda: self.write_note(self.findings.chosen()), "quiet")
+        for step in (*self.steps.values(), self.add_note):
+            actions.addWidget(step)
+        actions.addStretch()
+        right.addWidget(self.finding_sheet)
+        right.addLayout(actions)
+        findings.addWidget(self.findings)
+        findings.addWidget(beside)
+        findings.setSizes([540, 580])
+        timeline, inside, above, both = QWidget(), QVBoxLayout(), QHBoxLayout(), QSplitter()
         timeline.setLayout(inside)
         inside.setContentsMargins(0, 0, 0, 0)
         self.search = QLineEdit(placeholderText="Only events with this text", clearButtonEnabled=True, acceptDrops=False)
         self.search.returnPressed.connect(self.refresh)
-        self.events = QListWidget()
-        self.events.setAccessibleName("Timeline")
-        inside.addWidget(self.search)
-        inside.addWidget(self.events)
+        self.events, self.event_sheet, self.since = Rows("Timeline"), Sheet("Choose an event to read all about it."), None
+        self.events.currentItemChanged.connect(self.show_event)
+        self.from_start = button("Show from the beginning", lambda: self.jump_to(None), "quiet")
+        above.addWidget(self.search)
+        above.addWidget(self.from_start)
+        both.addWidget(self.events)
+        both.addWidget(self.event_sheet)
+        both.setSizes([700, 420])
+        inside.addLayout(above)
+        inside.addWidget(both, 1)
         files, beside, right = QSplitter(), QWidget(), QVBoxLayout()
         beside.setLayout(right)
-        self.files = QListWidget()
-        self.files.setAccessibleName("Files")
+        right.setContentsMargins(6, 0, 0, 0)
+        self.files = Rows("Files")
         self.files.currentItemChanged.connect(self.look_inside)
         self.inside = QPlainTextEdit(readOnly=True, placeholderText="Choose a file to look inside.")
         self.inside.setFont(font(13, 400, "monospace"))
@@ -385,7 +404,7 @@ class MainWindow(QMainWindow):
         files.addWidget(self.files)
         files.addWidget(beside)
         files.setSizes([380, 700])
-        for part, name in ((sheet, "Findings"), (timeline, "Timeline"), (files, "Files")):
+        for part, name in ((findings, "Findings"), (timeline, "Timeline"), (files, "Files")):
             self.tabs.addTab(part, name)
         column.addWidget(self.tabs, 1)
         for rows in (self.cases, self.events, self.files):
@@ -413,7 +432,7 @@ class MainWindow(QMainWindow):
         self.cases.setFocus()
 
     def open_case(self, case_id: str) -> None:
-        self.case, self.evidence, self.shown = case_id, None, {}
+        self.case, self.evidence, self.shown, self.since = case_id, None, {}, None
         self.pages.setCurrentIndex(1)
         self.tabs.tabBar().setFocus()
         self.refresh()
@@ -479,60 +498,72 @@ class MainWindow(QMainWindow):
         self.scale.show_pieces(stand["scale"])
         self._set_out(stand["exhibits"], [item["id"] for item in before.get("exhibits", [])])
         if before.get("findings") != stand["findings"]:
-            emptied(self.findings)
-            for row in stand["findings"][:300]:
-                self.findings.addWidget(self._finding(row))
-            if not stand["findings"]:
-                self.findings.addWidget(words("Nothing suspicious." if any(item["examined"] for item in stand["exhibits"]) else "Nothing examined yet. Drop files here, or choose them with the dashed marker.", "quiet"))
-            self.findings.addStretch()
+            self.findings.fill(stand["findings"], "id", lambda row: f"{safe(row['title'])}, {row['severity']}, {row['status']}")
+        if not running and not self.findings.chosen():
+            # While modules work, worse findings may still come in above this one.
+            self.findings.setCurrentRow(0)
+        self.show_finding()
         self.tabs.setTabText(0, f"Findings {len(stand['findings'])}")
         if before.get("timeline") != stand["timeline"]:
-            self.events.clear()
-            for row in stand["timeline"]["events"]:
-                item = QListWidgetItem(f"{clock(row['time'])}{'' if row['zone_known'] else '*'}   {row['number'] or ' '}   {safe(row['what'])}")
-                item.setToolTip(row["module"] or "")
-                item.setData(Qt.ItemDataRole.UserRole, row["time"])
-                self.events.addItem(item)
+            self.jump_to(self.since) if self.since else self._fill_events(stand["timeline"])
         if before.get("files") != stand["files"]:
-            self.files.clear()
-            for row in stand["files"]:
-                item = QListWidgetItem(f"{row['number'] or ' '}   {safe(row['name'])}, {bytes_in_words(row['size'])}{', recovered' if row['recovered'] else ''}")
-                item.setData(Qt.ItemDataRole.UserRole, row["path"])
-                self.files.addItem(item)
+            self.files.fill(stand["files"], "path", lambda row: f"{row['number'] or ' '}   {safe(row['name'])}, {bytes_in_words(row['size'])}{', recovered' if row['recovered'] else ''}")
+            if not self.files.chosen():
+                self.inside.clear()
 
-    def _finding(self, row: dict[str, Any]) -> QFrame:
-        frame, column, meta, actions = QFrame(), QVBoxLayout(), QHBoxLayout(), QHBoxLayout()
-        frame.setProperty("look", "row")
-        frame.setLayout(column)
-        column.addWidget(words(row["title"] + {"confirmed": " (confirmed)", "dismissed": " (dismissed)"}.get(row["status"], ""), "quiet" if row["status"] == "dismissed" else "strong", wrap=True))
-        if row["why"]:
-            column.addWidget(words(row["why"], wrap=True))
-        meta.addWidget(words(row["severity"].capitalize(), row["severity"]))
-        meta.addWidget(words(", ".join(part for part in (f"exhibit {row['number']}" if row["number"] else "", clock(row["time"]) if row["time"] else "", row["place"] or "", f"found by {row['module'] or row['author']}") if part), "quiet"), 1)
-        column.addLayout(meta)
-        if row["note"]:
-            column.addWidget(words(row["note"], "note", wrap=True))
-        steps = [("Confirm", "confirmed"), ("Dismiss", "dismissed")] if row["status"] == "open" else [("Open again", "open")]
-        for name, status in steps:
-            actions.addWidget(button(name, partial(self.change, row["id"], status=status), "quiet"))
-        actions.addWidget(button("Change the note" if row["note"] else "Add a note", partial(self.write_note, row), "quiet"))
-        actions.addStretch()
-        column.addLayout(actions)
-        return frame
+    def _fill_events(self, timeline: dict[str, Any]) -> None:
+        rest = timeline["total"] - len(timeline["events"])
+        self.events.fill(timeline["events"], "id", lambda row: f"{clock(row['time'])}{'' if row['zone_known'] else '*'}   {row['number'] or ' '}   {safe(row['what'])}",
+                         f"There are {rest:,} later events. Choose a time on the scale above, or search." if rest else "")
+        self.from_start.setVisible(bool(self.since))
+        self.show_event()
+
+    def show_finding(self, *_) -> None:
+        row, exhibits = self.findings.chosen(), {item["id"]: item for item in self.shown["exhibits"]}
+        self.findings.setVisible(bool(self.findings.rows))
+        self.add_note.setVisible(bool(row))
+        for status, step in self.steps.items():
+            step.setVisible(bool(row) and (row["status"] == "open") == (status != "open"))
+        if row:
+            self.add_note.setText("Change the note" if row["note"] else "Add a note")
+            judged = f", {row['status']}" if row["status"] != "open" else ""
+            exhibit = f"Exhibit {row['number']}, {exhibits[row['evidence_id']]['name']}" if row["evidence_id"] in exhibits else ""
+            self.finding_sheet.write((row["title"], "title"), (row["severity"].capitalize() + judged, row["severity"]), (row["why"], ""), (row["place"] and f"Place: {row['place']}", ""),
+                               (exhibit, "quiet"), (row["time"] and f"{clock(row['time'])} UTC", "quiet"), (f"Found by {row['module'] or row['author']}", "quiet"), (row["note"] and f"Note: {row['note']}", "strong"))
+            return
+        if self.findings.rows:
+            self.finding_sheet.clear()
+            return
+        here = [item for item in exhibits.values() if self.evidence in (None, item["id"])]
+        self.finding_sheet.write(("Nothing found so far. The modules are still at work." if any(item["running"] for item in here)
+                            else "Nothing suspicious. That is no proof that nothing happened, so look at the timeline and the files too." if here and all(item["examined"] for item in here)
+                            else "Nobody has examined everything here yet." if here else "No evidence yet. Drop files here, or choose them with the dashed marker.", "quiet"))
+
+    def show_event(self, *_) -> None:
+        if row := self.events.chosen():
+            zone = "UTC" if row["zone_known"] else "in an unknown time zone"
+            self.event_sheet.write((row["what"], "title"), (f"{clock(row['time'])} {zone}", ""), (row["detail"], ""), (row["number"] and f"Exhibit {row['number']}", "quiet"), (f"Found by {row['module'] or row['author']}", "quiet"))
+        else:
+            self.event_sheet.clear()
 
     # What a person does
 
     def choose(self, evidence_id: str | None, *_) -> None:
-        self.evidence = None if evidence_id == self.evidence else evidence_id
+        self.evidence, self.since = None if evidence_id == self.evidence else evidence_id, None
         self.refresh()
 
-    def jump_to(self, moment: str) -> None:
-        self.tabs.setCurrentIndex(1)
-        for number in range(self.events.count()):
-            if self.events.item(number).data(Qt.ItemDataRole.UserRole) >= moment:
-                self.events.setCurrentRow(number)
-                self.events.scrollToItem(self.events.item(number), QListWidget.ScrollHint.PositionAtTop)
-                return
+    def jump_to(self, moment: str | None) -> None:
+        """Show the events from this moment on. The list never holds all events of a large case."""
+        self.since, wanted = moment, (self.case, self.evidence, moment)
+        text = self.search.text().strip() or None
+        self.errands.ask(lambda: self.backend.timeline(wanted[0], evidence_id=wanted[1], words=text, start=moment, limit=1000), lambda timeline: self._fill_events(timeline) if wanted == (self.case, self.evidence, self.since) else None)
+
+    def judge(self, status: str) -> None:
+        if row := self.findings.chosen():
+            if status == "dismissed":
+                # It moves to the end of the list, but the reader stays here.
+                self.findings.setCurrentRow(min(self.findings.currentRow() + 1, len(self.findings.rows) - 1))
+            self.change(row["id"], status=status)
 
     def change(self, finding_id: str, **what: str) -> None:
         case = self.case
@@ -710,6 +741,9 @@ class MainWindow(QMainWindow):
         self._name_light()
         for part in self.findChildren(QWidget):
             part.update()
+        if self.shown:
+            self.show_finding()
+            self.show_event()
 
     def _name_light(self) -> None:
         self.light.setText("Turn the light on" if colour["wall"] == DARK["wall"] else "Turn the light off")
