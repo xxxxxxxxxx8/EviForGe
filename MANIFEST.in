@@ -1,4 +1,4 @@
-include *.md
+include *.md .env.example
 graft docs
 graft scripts
 graft tests
