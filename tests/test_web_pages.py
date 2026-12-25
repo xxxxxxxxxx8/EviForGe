@@ -23,8 +23,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def _sign_in(c: TestClient, name: str = "admin") -> None:
-    c.post("/api/auth/ack", json={"text": ACK_TEXT, "actor": "pytest"}).raise_for_status()
     c.post("/api/auth/token", data={"username": name, "password": "test-password-12345"}).raise_for_status()
+    c.post("/api/auth/ack", json={"text": ACK_TEXT}).raise_for_status()
 
 
 def _case(c: TestClient, name: str = "The harbour office") -> str:
