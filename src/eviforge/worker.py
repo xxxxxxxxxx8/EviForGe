@@ -18,7 +18,7 @@ from sqlalchemy import update
 
 from eviforge.config import Settings, load_settings
 from eviforge.core.db import create_session_factory, utcnow
-from eviforge.core.models import Job, JobStatus
+from eviforge.core.models import Evidence, Job, JobStatus
 from eviforge.core.sanitize import sanitize_text
 from eviforge.modules.base import ForensicModule
 from eviforge.modules.kinds import Kind
@@ -127,15 +127,30 @@ def execute_module_task(job_id: str) -> dict[str, Any]:
     try:
         if name not in MODULE_REGISTRY:
             raise ValueError(f"There is no module called {name}")
-        with _time_limit(int(os.getenv("EVIFORGE_JOB_TIMEOUT_SECONDS", "900"))):
-            result = MODULE_REGISTRY[name]().run(case_id, evidence_id, **options)
-        if result.get("status") in {"failed", "error"}:
-            problem = str(result.get("error") or "The module gave up without a reason")
+        # The module "verify" says itself what is wrong with a copy.
+        if evidence_id and name != "verify":
+            problem = _changed(settings, open_session, evidence_id, actor)
+        if not problem:
+            with _time_limit(int(os.getenv("EVIFORGE_JOB_TIMEOUT_SECONDS", "900"))):
+                result = MODULE_REGISTRY[name]().run(case_id, evidence_id, **options)
+            if result.get("status") in {"failed", "error"}:
+                problem = str(result.get("error") or "The module gave up without a reason")
+            if result.get("integrity_ok") is False:
+                _changed(settings, open_session, evidence_id, actor, read_again=True)
     except MemoryError:
         problem = "This file needs more memory than the limit allows. EVIFORGE_JOB_MAX_MB raises it."
     except Exception as error:
         problem, details = str(error) or type(error).__name__, traceback.format_exc()
     return _finish(settings, open_session, job_id, case_id, evidence_id, name, actor, result, problem, details)
+
+
+def _changed(settings: Settings, open_session, evidence_id: str, actor: str, read_again: bool = False) -> str | None:
+    from eviforge.core.copies import what_changed
+
+    with open_session() as session:
+        evidence = session.get(Evidence, evidence_id)
+        there = evidence and (settings.vault_dir / evidence.path).is_file()
+        return what_changed(session, settings, evidence, actor, read_again=read_again) if there else None
 
 
 def _finish(settings: Settings, open_session, job_id, case_id, evidence_id, name, actor, result, problem, details) -> dict[str, Any]:
