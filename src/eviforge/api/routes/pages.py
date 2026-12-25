@@ -80,7 +80,11 @@ def sign_in(request: Request):
 
 
 @router.get("/setup")
-def setup(request: Request):
+def setup(request: Request, db: Db):
+    """For the first account only. The command line can make that one too, and the pages do not hear of it."""
+    if db.query(User.id).first():
+        request.app.state.setup_required = False
+        return sign_in(request)
     return show(request, "setup.html", token=request.query_params.get("token", ""), user=None)
 
 
