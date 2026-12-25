@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 
 import eviforge
 from eviforge.api.main import create_app
-from eviforge.config import ACK_TEXT
+from eviforge.config import ACK_TEXT, load_settings
+from eviforge.core.custody import append_entry
 
 
 @pytest.fixture()
@@ -38,6 +39,24 @@ def test_the_report_of_an_empty_case_claims_nothing(client: TestClient) -> None:
     assert "This case has no evidence yet." in page
     assert "Nothing suspicious" not in page
     assert 'id="findings"' not in page
+
+
+def test_a_log_that_was_shortened_extended_or_rewritten_is_called_broken(client: TestClient, tmp_path: Path) -> None:
+    """The help page promises it."""
+    case_id = _case(client)
+    for title in ("A broken window", "A wet footprint", "An open safe"):
+        client.post(f"/api/cases/{case_id}/findings", json={"title": title})
+    log, elsewhere = load_settings().vault_dir / case_id / "chain_of_custody.log", tmp_path / "forged.log"
+    honest = log.read_bytes()
+    assert "The chain is whole." in _report(client, case_id)
+    for start, more in ((b"".join(honest.splitlines(keepends=True)[:-2]), 0), (honest, 1), (b"", 4)):
+        elsewhere.write_bytes(start)
+        for _ in range(more):
+            append_entry(elsewhere, actor="admin", action="case.change", details={})
+        log.write_bytes(elsewhere.read_bytes())
+        assert "The chain is broken." in _report(client, case_id) and "The chain is whole." not in _report(client, case_id)
+    log.write_bytes(honest)
+    assert "The chain is whole." in _report(client, case_id)
 
 
 def test_the_report_tells_hints_from_judged_findings(client: TestClient) -> None:

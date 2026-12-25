@@ -68,18 +68,18 @@
       </section>
       <section id="custody">
         <h2>What the custody chain proves</h2>
-        <p>Every case has a log. It says who added evidence, examined it, judged a finding, wrote a note or exported the case, and when. Every entry carries the hash of the one before it.</p>
+        <p>Every case has a log. It says who added evidence, examined it, judged a finding, wrote a note or exported the case, and when. Every entry carries the hash of the one before it, and the database remembers the newest one.</p>
         <h3>It proves</h3>
         <ul>
           <li>that the stored copy was identical to the file at the moment it was added. Run the single module “verify” on an exhibit to compare them again.</li>
-          <li>that no entry in the middle was changed, removed or put in later. The page and the report say so when the chain is broken, and where.</li>
+          <li>that nobody shortened, extended or rewrote the log. The page and the report say so when the chain is broken, and where.</li>
         </ul>
         <h3>It does not prove</h3>
         <ul>
           <li>who sat at the keyboard. The log knows accounts, not people, so nobody should share one.</li>
           <li>where the file came from, or that it was genuine before. Write that into the note of the exhibit.</li>
           <li>that the clock of this server was right.</li>
-          <li>that nobody replaced the log as a whole or cut off its end. Whoever controls the server could do that. Copy the hash of the last entry to a place outside of it, on paper or in a mail to a colleague, and compare it later.</li>
+          <li>that nobody forged the log and the database together. Only somebody who can write to both, the folder of the case and the database, could do that. Copy the hash of the last entry to a place outside of this server, on paper or in a mail to a colleague, and compare it later.</li>
         </ul>
       </section>
       <section id="people">
