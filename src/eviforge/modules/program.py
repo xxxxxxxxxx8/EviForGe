@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import re
 import struct
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from eviforge.modules.base import FileModule, Skip, count, event, finding, moment, short
+from eviforge.modules import shortcut
+from eviforge.modules.base import FileModule, Skip, event, finding, moment, short
 from eviforge.modules.kinds import Kind, recognise
-from eviforge.modules.strings import COMMAND
 from eviforge.modules.triage import shannon_entropy
 
 SAMPLE, MOST_SYMBOLS = 1 << 20, 200_000
@@ -92,7 +92,8 @@ class ProgramModule(FileModule):
         elif kind.name == "Linux program":
             seen = self.linux(path)
         elif kind.family == "shortcut":
-            return self.shortcut(path)
+            link = shortcut.read(path.read_bytes()[:1 << 20])
+            return {"summary": shortcut.summary(link), **link, "findings": shortcut.judge(link, path.name), "events": shortcut.events(link, path.name)}
         else:
             raise Skip(f"Not a program that this module can read: {kind.name}")
         limit = 7.8 if seen.get("made_for_net") else 7.2
@@ -210,32 +211,3 @@ class ProgramModule(FileModule):
         return {"machine": MACHINES.get(machine), "kind": {2: "program", 3: "program or library", 1: "object file", 4: "crash dump"}.get(kind, "program"), "built": None,
                 "loader": loader, "names_removed": all(row[1] != 2 for _, row in parts), "packed_with": "UPX" if b"UPX!" in data[:4096] or not table and b"UPX!" in data[-4096:] else None,
                 "sections": sections, "libraries": {word(strings + at): [] for at in found.get(1, [])}, "functions": functions[:1000], "abilities": abilities_of(functions)}
-
-    @staticmethod
-    def shortcut(path: Path) -> dict[str, Any]:
-        """A shortcut of Windows: what it points to and what it really starts."""
-        data = path.read_bytes()[:1 << 20]
-        flags = struct.unpack_from("<I", data, 20)[0]
-        clocks = struct.unpack_from("<QQQ", data, 28)
-        made, _, written = (moment(datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=clock // 10)) if clock else None for clock in clocks)
-        at, target = 76, ""
-        if flags & 1:
-            at += 2 + struct.unpack_from("<H", data, at)[0]
-        if flags & 2:
-            size, _, _, _, local = struct.unpack_from("<IIIII", data, at)
-            if local:
-                target = data[at + local:data.find(b"\0", at + local)].decode("cp1252", "replace")
-            at += size
-        texts = {}
-        for bit, name in ((4, "description"), (8, "relative_path"), (16, "folder"), (32, "arguments"), (64, "icon")):
-            if flags & bit and at + 2 <= len(data):
-                size = struct.unpack_from("<H", data, at)[0]
-                step = 2 if flags & 128 else 1
-                texts[name] = data[at + 2:at + 2 + size * step].decode("utf-16-le" if step == 2 else "cp1252", "replace")
-                at += 2 + size * step
-        whole = f"{target or texts.get('relative_path', '')} {texts.get('arguments', '')}".strip()
-        findings = []
-        if COMMAND.search(whole) or re.search(r"powershell|cmd\.exe|mshta|wscript|rundll32", whole, re.I):
-            findings.append(finding(f"{path.name} starts a command, not a document", "high", f"Opening it runs: {short(whole, 300)}", time=written, where=short(whole, 200)))
-        return {"summary": f"Shortcut to {short(whole or 'nothing', 100)}", "target": target, **texts, "made": made, "changed": written, "findings": findings,
-                "events": [event(made, f"The target of {path.name} was made", "file")] if made else []}
