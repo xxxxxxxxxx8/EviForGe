@@ -4,7 +4,7 @@ import * as custody from './case/custody.js';
 import * as exhibits from './case/exhibits.js';
 import * as files from './case/files.js';
 import * as findings from './case/findings.js';
-import { TABS, ask, chosen, failures, forget, here, look, move, readAddress } from './case/here.js';
+import { TABS, ask, chosen, failures, forget, here, know, look, move, readAddress } from './case/here.js';
 import * as links from './case/links.js';
 import * as scale from './case/scale.js';
 import * as search from './case/search.js';
@@ -12,6 +12,8 @@ import * as timeline from './case/timeline.js';
 import * as watchlist from './case/watchlist.js';
 
 const VIEWS = { findings, timeline, links, files, watchlist, custody };
+/** Which choices a view follows. A file has no time, and the watchlist and the custody log always belong to the whole case. */
+const FOLLOWS = { findings: ['exhibit', 'time'], timeline: ['exhibit', 'time'], links: ['exhibit'], files: ['exhibit'], watchlist: [], custody: [] };
 const panel = find('panel');
 const tabs = Object.fromEntries(TABS.map(name => [name, find(`tab-${name}`)]));
 let waiting = null, turn = 0, since = 0;
@@ -20,11 +22,10 @@ const atWork = () => here.exhibits.reduce((sum, { running }) => sum + running, 0
 
 /** Above the panel stands what the page leaves out, each with a button that brings it back. */
 function drawFilter() {
-  const line = find('only'), item = chosen();
+  const line = find('only'), follows = FOLLOWS[here.tab], item = follows.includes('exhibit') && chosen(), time = follows.includes('time') && here.from && scale.rangeInWords(here.from, here.to);
   const chip = (words, name, changes) => make('button', { type: 'button', class: 'small', 'aria-label': `Stop showing only ${name}`, onclick: () => { move(changes); panel.focus(); } }, words, make('span', { class: 'cross', 'aria-hidden': 'true' }, '×'));
-  line.hidden = !here.q && !item && !here.from;
-  if (here.q) return fill(line, make('span', {}, `Search for “${here.q}”`), make('button', { type: 'button', class: 'small', onclick: () => { move({ q: '' }); panel.focus(); } }, 'Leave the search'));
-  const time = here.from && scale.rangeInWords(here.from, here.to);
+  line.hidden = !here.q && !item && !time;
+  if (here.q) return fill(line, make('span', {}, `Search for “${here.q}” in the whole case`), make('button', { type: 'button', class: 'small', onclick: () => { move({ q: '' }); panel.focus(); } }, 'Leave the search'));
   fill(line, make('span', {}, 'Only'), item && chip(`exhibit ${item.number}`, `exhibit ${item.number}`, { exhibit: null }), time && chip(time, time, { from: null, to: null }));
 }
 
@@ -83,6 +84,13 @@ async function changed(itself) {
   await Promise.all([drawRest(), itself !== 'itself' && drawPanel()]);
 }
 
+async function tellResult() {
+  const [{ findings: all }, failed] = await Promise.all([know('/findings'), failures()]);
+  const number = all.filter(({ status }) => status !== 'dismissed').length;
+  const found = number ? `The case has ${count(number, 'finding')}.` : failed.length ? 'The others found nothing suspicious.' : 'Nothing suspicious turned up.';
+  say(failed.length ? `${count(failed.length, 'module')} did not finish. ${found}` : `Everything is examined. ${found}`);
+}
+
 /** While modules work, look at them again and again: every second at first, less often when it takes long. */
 async function watch(quiet = false) {
   clearTimeout(waiting);
@@ -95,13 +103,12 @@ async function watch(quiet = false) {
     waiting = setTimeout(() => busy(null, watch), Math.min(5000, 1000 + (Date.now() - since) / 30));
   }
   const ready = here.exhibits.filter(item => before.get(item.id) && !item.running);
+  if (ready.length) forget();
   if (since && !working) {
     since = 0;
-    const found = here.exhibits.reduce((sum, item) => sum + Object.values(item.findings).reduce((all, number) => all + number, 0), 0);
-    say(`Everything is examined. ${found ? `The case has ${count(found, 'finding')}.` : 'Nothing suspicious turned up.'}`);
+    await tellResult();
   }
   if (quiet || !ready.length) return;
-  forget();
   await Promise.all([drawRest(), offerPanel()]);
 }
 
