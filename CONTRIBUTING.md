@@ -6,7 +6,7 @@ Real evidence never belongs here: not in the code, not in an issue, not in a pic
 
 ## Set up
 
-You need Python 3.11 or newer.
+You need Python 3.11 or newer. With 3.14 you also need a C compiler, because `yara-python` has no ready-made package for it yet.
 
 ```bash
 git clone https://github.com/xxxxxxxxxx8/EviForGe.git
@@ -83,7 +83,7 @@ def test_a_shopping_list_is_no_hosts_file(tmp_path):
         HostsModule().look(tmp_path / "list.txt", tmp_path / "out")
 ```
 
-**4. Add a line to the table in `README.md`.**
+**4. Add a line to the table in `README.md`.** It has the order of `CLASSES`, and a test compares the two.
 
 What `look` returns becomes the result file of the exhibit. Three keys mean something everywhere: `summary` is one sentence, `findings` come from `finding()`, and `events` for the timeline come from `event()`. Everything else is yours. EviForge picks addresses, domains and hashes out of it by itself and compares them between exhibits.
 
