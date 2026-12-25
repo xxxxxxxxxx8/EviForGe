@@ -129,4 +129,6 @@ pytest
 
 Use it only on systems and data you are allowed to examine. [SECURITY.md](SECURITY.md) explains what this project will not do, and how to report a hole.
 
-The author has not chosen a licence yet.
+## Licence
+
+EviForge is under the [MIT licence](LICENSE). Use it, change it and pass it on, as long as the licence text stays with it. The Barlow fonts inside keep their own open licence, the [SIL Open Font License](src/eviforge/api/static/fonts/LICENCE.txt).

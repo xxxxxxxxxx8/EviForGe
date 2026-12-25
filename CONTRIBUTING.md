@@ -119,6 +119,8 @@ Severity follows the damage, not the technique:
 
 One pull request for one thing. Say what changes and how you checked it. A commit message is a short sentence that says what the commit does, such as "Read exFAT disks".
 
+What you send in comes under the [MIT licence](LICENSE), like the rest of EviForge. The Barlow fonts keep their own, the [SIL Open Font License](src/eviforge/api/static/fonts/LICENCE.txt). If you bring in a rule, a list or a piece of code from somewhere else, say where it comes from and check that its licence allows it.
+
 ## Make a release
 
 For whoever looks after the repository:

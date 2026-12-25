@@ -1,7 +1,7 @@
 # One image for the server, the worker and the command line.
 FROM python:3.13-slim AS build
 WORKDIR /build
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE ./
 COPY src src
 RUN python -m venv /opt/eviforge && /opt/eviforge/bin/pip install --no-cache-dir --disable-pip-version-check ".[postgres]"
 

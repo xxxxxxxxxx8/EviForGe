@@ -9,6 +9,9 @@ readme = "README.md"
 requires-python = ">=3.11"
 dynamic = ["version"]
 authors = [{ name = "xxxxxxxxxx8" }]
+# The code is MIT. The Barlow fonts travel inside the wheel and keep their own licence.
+license = "MIT AND OFL-1.1"
+license-files = ["LICENSE", "src/eviforge/api/static/fonts/LICENCE.txt", "src/eviforge/ui/themes/barlow-licence.txt"]
 keywords = ["forensics", "dfir", "incident response", "chain of custody", "timeline", "pcap", "evtx", "registry", "yara"]
 classifiers = [
 	"Environment :: Web Environment",
