@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from eviforge.api.deps import Admin, Db, Editor, TheCase, TheEvidence, largest_upload, note_down, numbers_of
 from eviforge.config import load_settings
+from eviforge.core import copies
 from eviforge.core.auth import ack_dependency, get_current_active_user
 from eviforge.core.ingest import ingest_file
 from eviforge.core.models import Evidence, Finding, FindingStatus, Job, JobStatus
@@ -181,5 +182,7 @@ def download_evidence(request: Request, evidence: TheEvidence, db: Db, user: Adm
         raise HTTPException(403, "Access denied")
     if not path.is_file():
         raise HTTPException(404, "Evidence file missing from vault")
+    if changed := copies.what_changed(db, load_settings(), evidence, user.username):
+        raise HTTPException(409, changed)
     note_down(db, request, user, "evidence.download", case_id=evidence.case_id, evidence_id=evidence.id, custody=True, filename=path.name)
     return FileResponse(path, filename=path.name, media_type="application/octet-stream")

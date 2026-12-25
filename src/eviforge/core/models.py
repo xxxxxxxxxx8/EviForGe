@@ -74,6 +74,8 @@ class Evidence(Base):
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     md5: Mapped[str] = mapped_column(String(32), nullable=True)
     sha256: Mapped[str] = mapped_column(String(64), nullable=True)
+    # How the stored copy looked to the file system when it was last read, and the SHA-256 it had then.
+    checked: Mapped[str | None] = mapped_column(Text, nullable=True)
     kind: Mapped[str | None] = mapped_column(String(60), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Where a recovered file came from: the artifact it was taken from.

@@ -27,6 +27,12 @@ def calculate_hashes(file_path: Path) -> tuple[str, str]:
     return md5.hexdigest(), sha256.hexdigest()
 
 
+def state_of(path: Path) -> str:
+    """Whoever writes to a file changes one of these numbers, and no ordinary program can set the last one back. Windows has no such number, so there is nothing to go by."""
+    about = path.stat()
+    return "" if os.name == "nt" else f"{about.st_ino}:{about.st_size}:{about.st_mtime_ns}:{about.st_ctime_ns}"
+
+
 def remove_folder(folder: Path) -> None:
     """Windows does not delete read-only files, and stored copies are read-only."""
     for path in folder.rglob("*") if os.name == "nt" else []:
@@ -66,13 +72,13 @@ def _store(session: Session, settings: Settings, case_id: str, source_path: Path
         copy.chmod(0o440)
     except OSError:
         pass
-    before, after = calculate_hashes(source_path), calculate_hashes(copy)
+    state, before, after = state_of(copy), calculate_hashes(source_path), calculate_hashes(copy)
     if before != after:
         raise ValueError("The copy is not identical to the file. Nothing was added. Check the disk and try again.")
 
     md5, sha256 = after
     place = copy.relative_to(settings.vault_dir).as_posix()
-    evidence = Evidence(id=number, case_id=case_id, path=place, size_bytes=known.st_size, md5=md5, sha256=sha256, kind=recognise(copy).name, origin=origin)
+    evidence = Evidence(id=number, case_id=case_id, path=place, size_bytes=known.st_size, md5=md5, sha256=sha256, checked=f"{state} {sha256}", kind=recognise(copy).name, origin=origin)
     session.add(evidence)
     session.flush()
     remember_values(session, case_id, number, "ingest", {("md5", md5), ("sha256", sha256)})

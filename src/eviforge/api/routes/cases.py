@@ -160,9 +160,11 @@ def create_case_job(request: Request, case: TheCase, new: JobSubmission, db: Db,
 
 def examine(request: Request, db: Db, user: Editor, evidence: Evidence) -> list[Job]:
     """Run every module that has something to say about this kind of file."""
-    kind = recognise(load_settings().vault_dir / evidence.path)
+    copy = load_settings().vault_dir / evidence.path
+    # Without a copy the first module still gets the job, so that the case shows why nothing came of it.
+    fitting = plan(recognise(copy)) if copy.is_file() else ["inventory"]
     waiting = {job.tool_name for job in db.query(Job).filter(Job.evidence_id == evidence.id, Job.status.in_(BUSY))}
-    names = [name for name in plan(kind) if name not in waiting]
+    names = [name for name in fitting if name not in waiting]
     jobs = [enqueue_job(db, load_settings(), evidence.case_id, name, {"evidence_id": evidence.id, "actor": user.username}) for name in names]
     note_down(db, request, user, "evidence.examine", case_id=evidence.case_id, evidence_id=evidence.id, custody=True, modules=names)
     _start(jobs)
