@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from eviforge.api.deps import Db, Editor, TheCase, note_down
 from eviforge.config import load_settings
 from eviforge.core.auth import ack_dependency, get_current_active_user
+from eviforge.core.input import shows_something
 from eviforge.core.models import OSINTAction, OSINTActionStatus
 
 router = APIRouter(prefix="/cases/{case_id}/osint", tags=["osint"], dependencies=[Depends(ack_dependency), Depends(get_current_active_user)])
@@ -64,7 +65,7 @@ def list_actions(case: TheCase, db: Db):
 @router.post("/actions", response_model=ActionResponse)
 def create_action(request: Request, case: TheCase, new: ActionCreate, db: Db, user: Editor):
     provider, kind = new.provider.strip(), new.action_type.strip()
-    if not provider or not kind:
+    if not shows_something(provider) or not shows_something(kind):
         raise HTTPException(400, "provider and action_type are required")
     action = OSINTAction(case_id=case.id, provider=provider, action_type=kind, target_label=(new.target_label or "").strip() or None, notes=(new.notes or "").strip() or None)
     db.add(action)

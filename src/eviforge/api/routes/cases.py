@@ -13,6 +13,7 @@ from eviforge.api.deps import Admin, Db, Editor, TheCase, TheEvidence, must_be_o
 from eviforge.config import load_settings
 from eviforge.core.auth import User, ack_dependency, get_current_active_user, require_roles
 from eviforge.core.db import utcnow
+from eviforge.core.input import shows_something
 from eviforge.core.jobs import enqueue_job, execute_job_inline
 from eviforge.core.models import Case, Evidence, Finding, FindingStatus, Job, JobStatus
 from eviforge.core.problem import Problem
@@ -47,7 +48,7 @@ class JobSubmission(BaseModel):
 
 def _clean(name: str) -> str:
     name = " ".join(name.split())
-    if not name:
+    if not shows_something(name):
         raise HTTPException(422, "Give the case a name")
     return name
 
