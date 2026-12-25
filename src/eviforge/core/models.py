@@ -4,7 +4,7 @@ import enum
 from datetime import datetime
 import uuid
 
-from sqlalchemy import String, ForeignKey, Text, Enum, Index, Integer, BigInteger, JSON, Float, func
+from sqlalchemy import String, ForeignKey, Text, Enum, Index, Integer, BigInteger, JSON, Float, delete, event, func, inspect
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from eviforge.core.db import Base, utcnow, UtcDateTime
@@ -25,6 +25,22 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20), default="analyst") # admin, analyst, viewer
     is_active: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
+
+class SignIn(Base):
+    """A token works for as long as its row is here."""
+    __tablename__ = "sign_ins"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    expires: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
+
+
+@event.listens_for(User, "before_update")
+def end_sign_ins(_, connection, user: User) -> None:
+    """A new password, another role or a lock counts at once, whether it came from a page, the command line or the start of the server."""
+    if any(inspect(user).attrs[name].history.has_changes() for name in ("hashed_password", "role", "is_active")):
+        connection.execute(delete(SignIn).where(SignIn.user_id == user.id))
+
 
 class FindingSeverity(str, enum.Enum):
     LOW = "low"

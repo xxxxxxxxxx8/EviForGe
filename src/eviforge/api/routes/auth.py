@@ -15,7 +15,8 @@ from redis import Redis
 from eviforge.core.auth import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     Token,
-    create_access_token,
+    begin_sign_in,
+    end_sign_in,
     forget_setup_code,
     get_current_active_user,
     new_user,
@@ -215,6 +216,8 @@ def login_for_access_token(
                 detail="Incorrect username or password",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        if not user.is_active:
+            raise HTTPException(403, "This account is locked. An administrator can open it again")
 
         try:
             audit_from_user(
@@ -229,9 +232,7 @@ def login_for_access_token(
             pass
             
         access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-        access_token = create_access_token(
-            data={"sub": user.username}, expires_delta=access_token_expires
-        )
+        access_token = begin_sign_in(session, user, access_token_expires)
         
         # Also set cookie for Admin UI access
         response = JSONResponse(content={"access_token": access_token, "token_type": "bearer"})
@@ -261,6 +262,8 @@ async def read_users_me(current_user: User = Depends(get_current_active_user)):
 def logout(request: Request, current_user: User = Depends(get_current_active_user)):
     settings = load_settings()
     SessionLocal = create_session_factory(settings.database_url)
+    with SessionLocal() as session:
+        end_sign_in(session, request)
     try:
         with SessionLocal() as session:
             audit_from_user(
