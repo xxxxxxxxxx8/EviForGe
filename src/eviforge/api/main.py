@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from json import dumps
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
 from eviforge import __version__
@@ -30,6 +34,11 @@ async def lifespan(app: FastAPI):
     yield
 
 
+async def _refuse(_request: Request, error: RequestValidationError) -> Response:
+    """The usual answer repeats what came in, and then it cannot be written when that was NaN or half a character."""
+    return Response(dumps({"detail": jsonable_encoder(error.errors(), exclude={"input"})}), 422, media_type="application/json")
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="EviForge", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
     app.include_router(root.router)
@@ -40,6 +49,7 @@ def create_app() -> FastAPI:
     app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"])
     app.include_router(tools.router, prefix="/web")
     app.include_router(pages.router, prefix="/web")
+    app.add_exception_handler(RequestValidationError, _refuse)
     app.add_middleware(Guard)
     answer_in_words(app)
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")

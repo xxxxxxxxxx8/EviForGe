@@ -41,14 +41,14 @@ class FindingNew(BaseModel):
     title: str = Field(min_length=1, max_length=500)
     severity: Literal["low", "medium", "high", "critical"] = "medium"
     why: str | None = Field(None, max_length=20_000)
-    evidence_id: str | None = None
+    evidence_id: str | None = Field(None, min_length=1)
     time: datetime | None = None
 
 
 class EventNew(BaseModel):
     what: str = Field(min_length=1, max_length=2000)
     time: datetime
-    evidence_id: str | None = None
+    evidence_id: str | None = Field(None, min_length=1)
 
 
 def _finding(row: Finding, numbers: dict[str, int]) -> dict[str, Any]:

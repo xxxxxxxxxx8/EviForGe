@@ -24,14 +24,14 @@ class ActionCreate(BaseModel):
     provider: str = Field(max_length=100)
     action_type: str = Field(max_length=100)
     target_label: str | None = Field(None, max_length=200)
-    notes: str | None = None
+    notes: str | None = Field(None, max_length=20_000)
 
 
 class ActionUpdate(BaseModel):
     status: OSINTActionStatus | None = None
     target_label: str | None = Field(None, max_length=200)
-    tracking_url: str | None = None
-    notes: str | None = None
+    tracking_url: str | None = Field(None, max_length=2000)
+    notes: str | None = Field(None, max_length=20_000)
 
 
 class ActionResponse(BaseModel):
