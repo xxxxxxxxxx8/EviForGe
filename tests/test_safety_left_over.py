@@ -66,6 +66,17 @@ def test_ctrl_c_takes_back_only_what_this_command_wrote_down(desk: SimpleNamespa
     assert desk.jobs() == [(name, "PENDING") for name in others]
 
 
+def test_ctrl_c_leaves_what_another_command_counts_on(desk: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    mine = desk.first.queue(desk.case, desk.exhibit, desk.modules)
+    theirs = desk.second.queue(desk.case, desk.exhibit, desk.modules[1:])
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(crew, "work", lambda *_, **__: (_ for _ in ()).throw(KeyboardInterrupt()))
+        desk.first.run(mine)
+    assert desk.jobs() == [(name, "PENDING") for name in desk.modules[1:]]
+    assert {job["error"] for job in desk.second.run(theirs)} == {None}
+    assert desk.jobs() == [(name, "COMPLETED") for name in desk.modules[1:]]
+
+
 def test_ctrl_c_does_not_end_what_another_command_works_on(desk: SimpleNamespace, stopped: None) -> None:
     pytest.importorskip("fcntl")
     jobs = desk.second.queue(desk.case, desk.exhibit, desk.modules)
