@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 VISIT = r"""
@@ -163,3 +166,57 @@ def test_visit_the_browser_version(tmp_path: Path) -> None:
     env = os.environ | places | {"PYTHONPATH": paths, "PYTHONDONTWRITEBYTECODE": "1"}
     done = subprocess.run([sys.executable, "-c", VISIT], env=env, cwd=tmp_path, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+PACKS = r"""
+import sys
+from importlib.util import find_spec
+from types import SimpleNamespace
+
+import pack
+import unpack
+
+place = sys.argv[1].strip("/")
+files = [("tool/__init__.py", b"from tool.parts import number"), ("tool/parts.py", b"number = 42"), ("tool/tests/__init__.py", b""), ("tool/readme.txt", b""), ("eviforge/page.html", b"<p>42</p>")]
+packed = pack.packed(pack.modules(files))
+unpack.unpack(SimpleNamespace(to_py=lambda: packed), place)
+
+import tool
+
+assert (tool.number, tool.__file__) == (42, f"/{place}/tool/__init__.pyc")
+assert find_spec("tool.tests") is None, "a pack carries no tests"
+assert [path.name for path in pack.Path(f"/{place}").rglob("*.*")] == ["page.html"], "only what the program reads as a file gets onto the disk"
+"""
+
+
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="the packs carry code for Python 3.14")
+def test_a_pack_opens_again(tmp_path: Path) -> None:
+    env = os.environ | {"PYTHONPATH": str(ROOT / "web"), "PYTHONDONTWRITEBYTECODE": "1"}
+    done = subprocess.run([sys.executable, "-c", PACKS, str(tmp_path)], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+def test_publishing_shows_the_name_of_the_project(tmp_path: Path) -> None:
+    """The commit on gh-pages is as public as all others, so a private address in the settings of this computer must not get into it."""
+    here, there, settings = tmp_path / "here", tmp_path / "there.git", tmp_path / "settings"
+    settings.write_text("[user]\n\tname = private\n\temail = private@example.org\n")
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_GLOBAL": str(settings), "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def run(*words: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(words, cwd=here, env=env, capture_output=True, text=True)
+
+    (here / "web").mkdir(parents=True)
+    shutil.copy(ROOT / "web/publish.sh", here / "web")
+    run("git", "init", "--quiet", "--bare", str(there))
+    run("git", "init", "--quiet")
+    run("git", "remote", "add", "origin", str(there))
+    run("git", "-c", "user.name=project", "-c", "user.email=project@example.org", "commit", "--quiet", "--allow-empty", "--message", "Start")
+    missing = run("sh", "web/publish.sh")
+    assert missing.returncode == 1 and "web/build.sh" in missing.stderr
+
+    (here / "site").mkdir()
+    (here / "site/index.html").write_text("ready")
+    published = run("sh", "web/publish.sh")
+    assert published.returncode == 0, published.stderr
+    assert run("git", "--git-dir", str(there), "log", "--format=%an %ae %cn %ce", "gh-pages").stdout.split() == ["project", "project@example.org"] * 2
+    assert run("git", "--git-dir", str(there), "ls-tree", "--name-only", "gh-pages").stdout.split() == [".nojekyll", "index.html"]
