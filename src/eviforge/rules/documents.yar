@@ -5,13 +5,17 @@ rule Shortcut_Starts_Commands
         why = "It looks like a document, but opening it runs a program with hidden instructions."
         severity = "high"
     strings:
-        $a = "powershell" ascii wide nocase
-        $b = "cmd.exe" ascii wide nocase
-        $c = "mshta" ascii wide nocase
-        $d = "wscript" ascii wide nocase
-        $e = "rundll32" ascii wide nocase
+        $shell1 = "powershell" ascii wide nocase
+        $shell2 = "cmd.exe" ascii wide nocase
+        $shell3 = "mshta" ascii wide nocase
+        $shell4 = "wscript" ascii wide nocase
+        $shell5 = "rundll32" ascii wide nocase
+        $what1 = /https?:\/\// ascii wide nocase
+        $what2 = /[-\/]w(in(dowstyle)?)?\s+(h(id(den)?)?|1)\b/ ascii wide nocase
+        $what3 = /[-\/]e(nc(odedcommand)?|c)?\s+[A-Za-z0-9+\/=]{16}/ ascii wide nocase
+        $what4 = /\b(iex|iwr|invoke-\w+|downloadstring|frombase64string|certutil|bitsadmin)\b/ ascii wide nocase
     condition:
-        uint32(0) == 0x0000004C and uint32(4) == 0x00021401 and any of them
+        uint32(0) == 0x0000004C and uint32(4) == 0x00021401 and any of ($shell*) and any of ($what*)
 }
 
 rule RTF_With_Object
