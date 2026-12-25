@@ -13,15 +13,13 @@ from eviforge.core.models import User
 
 
 def _login(client: TestClient, username: str, password: str) -> None:
-    r = client.post("/api/auth/ack", json={"text": ACK_TEXT, "actor": "pytest"})
-    assert r.status_code == 200
-
     r = client.post(
         "/api/auth/token",
         data={"username": username, "password": password},
         headers={"Content-Type": "application/x-www-form-urlencoded"},
     )
     assert r.status_code == 200
+    client.post("/api/auth/ack", json={"text": ACK_TEXT}).raise_for_status()
 
 
 def test_osint_tools_data_requires_auth(tmp_path: Path, monkeypatch) -> None:

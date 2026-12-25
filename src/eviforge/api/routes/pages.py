@@ -30,7 +30,7 @@ templates.env.trim_blocks = templates.env.lstrip_blocks = True
 TABS = {"findings": "Findings", "timeline": "Timeline", "links": "Connections", "files": "Files", "watchlist": "Watchlist", "custody": "Custody"}
 # What the custody log has no words for, because it happened outside of a case or changed nothing in it.
 AUDIT = {
-    "auth.login": "Signed in", "auth.logout": "Signed out", "auth.bootstrap": "Created the first account",
+    "auth.login": "Signed in", "auth.logout": "Signed out", "auth.bootstrap": "Created the first account", "auth.ack": "Confirmed the authorisation",
     "admin.user.create": "Created an account for {username}", "admin.user.update": "Changed an account", "admin.user.reset_password": "Set a new password for an account", "admin.settings.update": "Changed the limits",
     "case.sample": "Opened the sample case", "case.delete": "Deleted the case “{name}”", "case.report": "Opened the report", "evidence.upload": "Added {filename}", "evidence.note": "Changed the note about {filename}",
     "event.remove": "Took “{what}” off the timeline", "artifact.download": "Opened {path}", "privacy.request": "Wrote down a request to {provider}", "privacy.change": "Changed a request to {provider}",
@@ -150,7 +150,8 @@ def settings(request: Request, db: Db):
     where = load_settings()
     log = db.query(AuditLog).order_by(AuditLog.ts.desc()).limit(100).all()
     ack = get_setting(db, "authorization_ack")
-    return show(request, "settings.html", user=user, log=_audit_in_words(log, db), confirmed=f"{ack['actor']} on {datetime.fromisoformat(ack['ts']):%Y-%m-%d}" if ack else None,
+    confirmed = ", later also ".join(f"{one['actor']} on {datetime.fromisoformat(one['ts']):%Y-%m-%d}" for one in (ack, *ack.get("others", []))) if ack else None
+    return show(request, "settings.html", user=user, log=_audit_in_words(log, db), confirmed=confirmed,
                 places={"Data": where.data_dir, "Evidence": where.vault_dir, "Database": without_password(where.database_url), "Job queue": without_password(where.redis_url)})
 
 

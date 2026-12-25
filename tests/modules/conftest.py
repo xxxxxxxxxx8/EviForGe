@@ -60,6 +60,6 @@ def case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("EVIFORGE_LOGIN_RATE_LIMIT", "0")
     monkeypatch.setenv("EVIFORGE_ADMIN_PASSWORD", "test-password-12345")
     with TestClient(create_app()) as client:
-        client.post("/api/auth/ack", json={"text": ACK_TEXT, "actor": "pytest"})
         client.post("/api/auth/token", data={"username": "admin", "password": "test-password-12345"})
+        client.post("/api/auth/ack", json={"text": ACK_TEXT})
         yield Case(client)
