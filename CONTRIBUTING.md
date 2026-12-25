@@ -125,7 +125,9 @@ What you send in comes under the [MIT licence](LICENSE), like the rest of EviFor
 
 For whoever looks after the repository:
 
-1. Set the version in `src/eviforge/__init__.py`, and write a section with that number as its heading into `CHANGELOG.md`.
+1. Set the version in `src/eviforge/__init__.py`, and write a section with that number as its heading into `CHANGELOG.md`. A test fails as long as that section is missing.
 2. Tag the commit with the same number and push the tag: `git tag v1.0.1 && git push origin v1.0.1`.
 
-The rest happens by itself. The tests run once more, then the wheel, the source archive and the image are published.
+The rest happens by itself. The tests run once more, then the wheel, the source archive and the image are published. The section of the changelog becomes the text of the release.
+
+The very first release leaves one thing to do by hand, because GitHub keeps a new image private. Open the package `eviforge` on your profile, then its settings, and change the visibility to public. This cannot be undone.
