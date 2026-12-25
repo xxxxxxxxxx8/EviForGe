@@ -148,7 +148,8 @@ def create_case_job(request: Request, case: TheCase, new: JobSubmission, db: Db,
         raise HTTPException(400, "Unsupported module")
     if MODULE_REGISTRY[new.module]().requires_evidence and not new.evidence_id:
         raise HTTPException(400, "evidence_id is required for this module")
-    options = {**new.params, "actor": user.username}
+    # Which evidence, which case and who asked is decided here. The options of a module do not get a say in it.
+    options = {key: value for key, value in new.params.items() if key not in {"case_id", "evidence_id"}} | {"actor": user.username}
     if new.evidence_id:
         evidence = db.get(Evidence, new.evidence_id)
         if not evidence or evidence.case_id != case.id:
