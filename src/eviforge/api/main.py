@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from eviforge import __version__
+from eviforge.api.errors import answer_in_words
 from eviforge.api.guard import Guard
 from eviforge.api.routes import admin, artifacts, auth, cases, evidence, findings, health, iocs, jobs, modules, osint, pages, root, tools
 from eviforge.config import load_settings
@@ -36,6 +37,7 @@ def create_app() -> FastAPI:
     app.include_router(tools.router, prefix="/web")
     app.include_router(pages.router, prefix="/web")
     app.add_middleware(Guard)
+    answer_in_words(app)
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
     return app
 

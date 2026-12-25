@@ -52,7 +52,9 @@ def _queue(settings: Settings, mode: str) -> Queue | None:
         return Queue(connection=connection)
     except Exception as error:
         if mode == "queue":
-            raise
+            from eviforge.core.problem import Problem
+
+            raise Problem("Redis does not answer, so no module can start. Start Redis and try it again") from error
         logger.info("Redis does not answer, so jobs run without it: %s", error)
         _no_redis_until = time.monotonic() + 60
         return None

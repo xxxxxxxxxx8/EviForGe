@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import OperationalError
 
 from eviforge.api.deps import Admin, Db, Editor, TheCase, TheEvidence, note_down, numbers_of
 from eviforge.config import load_settings
@@ -18,6 +19,7 @@ from eviforge.core.auth import ack_dependency, get_current_active_user
 from eviforge.core.db import get_setting
 from eviforge.core.ingest import ingest_file
 from eviforge.core.models import Evidence, Finding, FindingStatus, Job, JobStatus
+from eviforge.core.trouble import disk_is_full, in_words
 from eviforge.modules.kinds import recognise
 
 router = APIRouter(dependencies=[Depends(ack_dependency), Depends(get_current_active_user)])
@@ -61,9 +63,9 @@ def _add(request: Request, db: Db, user: Editor, case_id: str, source: Path, act
     try:
         evidence = ingest_file(db, load_settings(), case_id, source, user=user.username, **more)
         db.commit()
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, OperationalError) as error:
         db.rollback()
-        raise HTTPException(500, f"The file could not be added: {error}") from error
+        raise HTTPException(507 if disk_is_full(error) else 500, f"The file could not be added. {in_words(error)}") from error
     note_down(db, request, user, action, case_id=case_id, evidence_id=evidence.id, filename=Path(evidence.path).name, sha256=evidence.sha256, md5=evidence.md5, size=evidence.size_bytes)
     return _short(evidence)
 
