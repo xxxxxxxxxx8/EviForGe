@@ -10,6 +10,7 @@ from eviforge import __version__
 from eviforge.api.guard import Guard
 from eviforge.api.routes import admin, artifacts, auth, cases, evidence, findings, health, iocs, jobs, modules, osint, pages, root, tools
 from eviforge.config import load_settings
+from eviforge.core import private
 from eviforge.core.auth import ensure_bootstrap_admin
 from eviforge.core.db import create_session_factory
 from eviforge.core.jobs import resume
@@ -19,6 +20,7 @@ from eviforge.core.models import User
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     with create_session_factory(load_settings().database_url)() as session:
+        private.close_to_others(load_settings())
         ensure_bootstrap_admin(session)
         app.state.setup_required = session.query(User).count() == 0
     resume()

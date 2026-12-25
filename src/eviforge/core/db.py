@@ -48,7 +48,7 @@ def create_session_factory(database_url: str):
         options["connect_args"] = {"check_same_thread": False, "timeout": 30}
         path = database_url.removeprefix("sqlite:///")
         if path != database_url and path and path != ":memory:":
-            Path(path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+            Path(path).expanduser().resolve().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     engine = create_engine(database_url, future=True, **options)
     if engine.dialect.name == "sqlite" and sys.platform != "emscripten":

@@ -24,6 +24,7 @@ from eviforge.config import ACK_TEXT, Settings, load_settings
 from eviforge.core.custody import append_entry
 from eviforge.core.db import create_session_factory, get_setting, set_setting, utcnow
 from eviforge.core.models import AuditLog, Case, Event, Evidence, Finding, FindingSeverity, FindingStatus, Job, JobStatus
+from eviforge.core.private import close_to_others
 from eviforge.core.problem import Problem
 from eviforge.modules.base import moment
 from eviforge.modules.kinds import recognise
@@ -184,7 +185,7 @@ class Workspace:
         from eviforge.core.ingest import ingest_file
 
         readable(source)
-        self.settings.vault_dir.mkdir(parents=True, exist_ok=True)
+        close_to_others(self.settings)
         size, free = source.stat().st_size, shutil.disk_usage(self.settings.vault_dir).free
         if size > free:
             raise Problem(f"{source} does not fit. It has {size:,} bytes, and {self.settings.vault_dir} has room for {free:,}")
