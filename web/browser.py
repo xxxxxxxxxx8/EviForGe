@@ -74,8 +74,8 @@ async def start(address):
     prefix = address
     await app.router.lifespan_context(app).__aenter__()
     sample.make(IMPORT_FOLDER)
-    await call('/api/auth/ack', json={'text': ACK_TEXT, 'actor': 'demo'})
     token = (await call('/api/auth/token', data={'username': 'demo', 'password': 'demo'}))['access_token']
+    await call('/api/auth/ack', json={'text': ACK_TEXT})
     case = (await call('/api/cases', json={'name': CASE}))['id']
     for name, modules in {'overdue.eml': ['email'], 'History': ['browser'], 'invoice-4471.bin': ['strings', 'triage']}.items():
         evidence = (await call(f'/api/cases/{case}/evidence', json={'filename': name}))['id']

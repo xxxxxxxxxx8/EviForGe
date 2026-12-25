@@ -20,9 +20,10 @@ from sqlalchemy import func, or_
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-from eviforge.config import ACK_TEXT, Settings, load_settings
+from eviforge.config import Settings, load_settings
+from eviforge.core.authorisation import confirm
 from eviforge.core.custody import append_entry
-from eviforge.core.db import create_session_factory, get_setting, set_setting, utcnow
+from eviforge.core.db import create_session_factory, get_setting, utcnow
 from eviforge.core.models import AuditLog, Case, Event, Evidence, Finding, FindingSeverity, FindingStatus, Job, JobStatus
 from eviforge.core.problem import Problem
 from eviforge.modules.base import moment
@@ -93,10 +94,9 @@ class Workspace:
             return bool(get_setting(db, "authorization_ack"))
 
     def authorise(self, actor: str | None = None) -> None:
-        self.settings.data_dir.mkdir(parents=True, exist_ok=True)
         with self.session() as db:
-            set_setting(db, "authorization_ack", {"text": ACK_TEXT, "actor": actor or self.user, "ts": utcnow().isoformat()})
-        (self.settings.data_dir / "authorization.txt").write_text(ACK_TEXT + "\n", encoding="utf-8")
+            confirm(db, self.settings, actor or self.user, instead=actor is not None)
+            self.note_down(db, "auth.ack", name=actor or self.user)
 
     # Cases
 

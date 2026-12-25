@@ -1,7 +1,7 @@
 import os
 import secrets
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from threading import Lock
 from typing import Annotated
 
@@ -12,6 +12,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
 from redis import Redis
 
+from eviforge.api.deps import Db, note_down
 from eviforge.core.auth import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     Token,
@@ -22,7 +23,8 @@ from eviforge.core.auth import (
     setup_code,
     verify_password,
 )
-from eviforge.core.db import create_session_factory, get_setting, set_setting
+from eviforge.core.authorisation import confirm
+from eviforge.core.db import create_session_factory, get_setting
 from eviforge.core.models import User
 from eviforge.core.audit import audit_from_user
 from eviforge.config import ACK_TEXT, load_settings
@@ -102,7 +104,6 @@ def _count_accounts(request: Request, session) -> int:
 
 class AckRequest(BaseModel):
     text: str
-    actor: str = "local"
 
 class BootstrapRequest(BaseModel):
     username: str = "admin"
@@ -174,17 +175,12 @@ def ack_status():
 
 
 @router.post("/ack")
-def ack(req: AckRequest):
+def ack(request: Request, req: AckRequest, db: Db, user: User = Depends(get_current_active_user)):
     if req.text.strip() != ACK_TEXT:
         raise HTTPException(status_code=400, detail={"error": "ack_text_mismatch", "required_text": ACK_TEXT})
 
-    settings = load_settings()
-    settings.data_dir.mkdir(parents=True, exist_ok=True)
-    SessionLocal = create_session_factory(settings.database_url)
-    with SessionLocal() as session:
-        set_setting(session, "authorization_ack", {"text": req.text, "actor": req.actor, "ts": datetime.now(timezone.utc).isoformat()})
-
-    (settings.data_dir / "authorization.txt").write_text(req.text + "\n", encoding="utf-8")
+    confirm(db, load_settings(), user.username)
+    note_down(db, request, user, "auth.ack")
     return {"acknowledged": True}
 
 @router.post("/token", response_model=Token)

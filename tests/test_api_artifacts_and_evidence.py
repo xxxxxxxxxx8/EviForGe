@@ -29,10 +29,6 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 
 def _auth_headers(c: TestClient) -> dict[str, str]:
-    # Satisfy the authorization gate.
-    r = c.post("/api/auth/ack", json={"text": ACK_TEXT, "actor": "pytest"})
-    assert r.status_code == 200
-
     # Login using the bootstrapped admin user.
     r = c.post(
         "/api/auth/token",
@@ -41,6 +37,7 @@ def _auth_headers(c: TestClient) -> dict[str, str]:
     )
     assert r.status_code == 200
     token = r.json()["access_token"]
+    c.post("/api/auth/ack", json={"text": ACK_TEXT}).raise_for_status()
     return {"Authorization": f"Bearer {token}"}
 
 

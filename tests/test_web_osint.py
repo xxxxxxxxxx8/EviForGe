@@ -9,8 +9,6 @@ from eviforge.config import ACK_TEXT
 
 
 def _login(client: TestClient) -> dict[str, str]:
-    r = client.post("/api/auth/ack", json={"text": ACK_TEXT, "actor": "pytest"})
-    assert r.status_code == 200
     r = client.post(
         "/api/auth/token",
         data={"username": "admin", "password": "test-password-12345"},
@@ -18,6 +16,7 @@ def _login(client: TestClient) -> dict[str, str]:
     )
     assert r.status_code == 200
     token = r.json()["access_token"]
+    client.post("/api/auth/ack", json={"text": ACK_TEXT}).raise_for_status()
     return {"Authorization": f"Bearer {token}"}
 
 

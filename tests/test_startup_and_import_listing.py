@@ -28,9 +28,6 @@ def configured_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def _auth_headers(c: TestClient) -> dict[str, str]:
-    r = c.post("/api/auth/ack", json={"text": ACK_TEXT, "actor": "pytest"})
-    assert r.status_code == 200
-
     r = c.post(
         "/api/auth/token",
         data={"username": "admin", "password": "test-password-12345"},
@@ -38,6 +35,7 @@ def _auth_headers(c: TestClient) -> dict[str, str]:
     )
     assert r.status_code == 200
     token = r.json()["access_token"]
+    c.post("/api/auth/ack", json={"text": ACK_TEXT}).raise_for_status()
     return {"Authorization": f"Bearer {token}"}
 
 

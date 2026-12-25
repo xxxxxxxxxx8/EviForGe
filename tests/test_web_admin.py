@@ -29,15 +29,13 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 
 def _login(c: TestClient) -> None:
-    r = c.post("/api/auth/ack", json={"text": ACK_TEXT, "actor": "pytest"})
-    assert r.status_code == 200
-
     r = c.post(
         "/api/auth/token",
         data={"username": "admin", "password": "test-password-12345"},
         headers={"Content-Type": "application/x-www-form-urlencoded"},
     )
     assert r.status_code == 200
+    c.post("/api/auth/ack", json={"text": ACK_TEXT}).raise_for_status()
 
 
 def test_web_admin_page_renders(client: TestClient) -> None:
