@@ -54,7 +54,9 @@ export function signInAgain() {
 }
 
 export async function api(path, { method = 'GET', json, body } = {}) {
-  const headers = json === undefined ? {} : { 'content-type': 'application/json' };
+  // Another site can make a browser send a form to this server, but not together with a header of its own.
+  const headers = method === 'GET' ? {} : { 'X-EviForge': '1' };
+  if (json !== undefined) headers['content-type'] = 'application/json';
   let reply;
   for (let tries = 0; ; tries += 1) {
     reply = await fetch(`${base}/api${path}`, { method, headers, body: json === undefined ? body : JSON.stringify(json) }).catch(() => null);
