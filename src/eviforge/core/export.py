@@ -23,6 +23,8 @@ from eviforge.modules.timeline import TimelineModule, safe_cell
 SUMS, LOG, ABOUT = "SHA256SUMS", "chain_of_custody.log", "case.json"
 COLUMNS = {"number": "Exhibit", "file": "File", "kind": "Kind", "size": "Size", "sha256": "SHA-256", "md5": "MD5", "added": "Added"}
 BLOCK = 1 << 20
+# Windows cannot unpack these, and not every sha256sum reads them back. The exhibit list keeps the real name.
+UNPORTABLE = re.compile(r"[\\\x00-\x1f\x7f]")
 
 
 def file_name(case_name: str) -> str:
@@ -100,7 +102,7 @@ def _pack(target: Path, texts: dict[str, str | bytes], files: dict[str, Path]) -
             pack.writestr(name, data)
             sums[name] = hashlib.sha256(data).hexdigest()
         for place, path in files.items():
-            name, sha = _free(storable(place), sums), hashlib.sha256()
+            name, sha = _free(UNPORTABLE.sub("_", storable(place)), sums), hashlib.sha256()
             # A ZIP knows no date before 1980, and evidence may have any date.
             about = zipfile.ZipInfo.from_file(path, name, strict_timestamps=False)
             about.compress_type = zipfile.ZIP_DEFLATED

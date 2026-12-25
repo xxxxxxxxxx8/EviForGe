@@ -238,11 +238,15 @@ def test_awkward_names_and_dates_survive_an_export(case, here) -> None:
         os.utime(Path("files", name), (0, 0))
     bad = os.fsdecode(b"files/caf\xe9.txt")
     Path(bad).write_text("latin")
-    assert run("case", "add", case, *[f"files/{name}" for name in names], bad).exit_code == 0
+    added = run("case", "add", case, *[f"files/{name}" for name in names], bad)
+    assert added.exit_code == 0, added.output
     assert run("case", "export", case, "--evidence", "--out", "x.zip").exit_code == 0
     done = run("verify", "x.zip")
-    assert done.exit_code == 0 and "6 copies of the evidence" in done.stdout
+    assert done.exit_code == 0 and "6 copies of the evidence" in done.stdout, done.output
+    with zipfile.ZipFile("x.zip") as pack:
+        assert not [name for name in pack.namelist() if "\\" in name or "\n" in name]
+        assert {"a\\b.txt", "two\nlines.txt"} <= {item["file"] for item in json.loads(pack.read("case.json"))["exhibits"]}
+        pack.extractall("x")
     if shutil.which("sha256sum"):
-        with zipfile.ZipFile("x.zip") as pack:
-            pack.extractall("x")
-        assert subprocess.run(["sha256sum", "--check", "--strict", "--quiet", "SHA256SUMS"], cwd="x").returncode == 0
+        check = subprocess.run(["sha256sum", "--check", "--strict", "--quiet", "SHA256SUMS"], cwd="x", capture_output=True, text=True, errors="replace")
+        assert check.returncode == 0, check.stdout + check.stderr
