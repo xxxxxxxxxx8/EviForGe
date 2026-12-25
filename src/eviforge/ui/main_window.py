@@ -383,15 +383,31 @@ class MainWindow(QMainWindow):
         case = self.case
         self.errands.ask(lambda: self.backend.change_finding(case, finding_id, **what), lambda _: self.refresh())
 
+    def ask_text(self, title: str, question: str, action: str, note: str | None = None) -> str | None:
+        """Ask for a name, or for a note that may be long. None means that the person thought better of it."""
+        asked = QInputDialog(self, windowTitle=title, labelText=question, okButtonText=action)
+        asked.resize(460, 140)
+        if note is not None:
+            asked.setOption(QInputDialog.InputDialogOption.UsePlainTextEditForTextInput)
+            asked.setTextValue(note)
+            asked.resize(560, 340)
+            field = asked.findChild(QPlainTextEdit)
+            field.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+            field.setTabChangesFocus(True)
+            # Qt marks the whole note when the window opens, and the first letter would replace it.
+            QTimer.singleShot(0, lambda: field.moveCursor(field.textCursor().MoveOperation.End))
+        return asked.textValue() if asked.exec() else None
+
     def write_note(self, row: dict[str, Any]) -> None:
-        text, fine = QInputDialog.getMultiLineText(self, "Note", "What should others know about this finding?", row["note"] or "")
-        if fine:
+        text = self.ask_text("Note", "What should others know about this finding?", "Save the note", row["note"] or "")
+        if text is not None:
             self.change(row["id"], note=text)
 
     def change_note(self) -> None:
-        case = self.case
-        text, fine = QInputDialog.getMultiLineText(self, "Note", "What is this case about?", self.shown["case"]["note"] or "")
-        if fine:
+        if not self.shown:
+            return
+        case, text = self.case, self.ask_text("Note", "What is this case about?", "Save the note", self.shown["case"]["note"] or "")
+        if text is not None:
             self.errands.ask(lambda: self.backend.change_case(case, note=text), lambda _: self.refresh())
 
     def allowed(self) -> bool:
@@ -409,8 +425,8 @@ class MainWindow(QMainWindow):
     def new_case(self, files: list[Path] | None = None) -> None:
         if not self.allowed():
             return
-        name, fine = QInputDialog.getText(self, "Open a case", "What is the case called?")
-        if fine:
+        name = self.ask_text("Open a case", "What is the case called?", "Open the case")
+        if name is not None:
             self.errands.ask(lambda: self.backend.new_case(name), lambda case: (self.open_case(case["id"]), self.add(files or [])))
 
     def open_sample(self) -> None:
