@@ -21,7 +21,7 @@ MOST_ROWS = 200
 MOST_LINES = 400
 # Recovered files are evidence, and evidence can be hostile. Only our own reports may open as a page.
 SHOWN_AS_PAGE = {"reports"}
-REPORT_RULES = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; sandbox allow-modals allow-popups"
+REPORT_RULES = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; sandbox allow-modals allow-popups"
 
 
 def safe_artifact_path(case_id: str, raw: str, *, allow_root: bool = False) -> Path:
