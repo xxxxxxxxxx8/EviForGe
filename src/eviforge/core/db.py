@@ -54,6 +54,9 @@ def create_session_factory(database_url: str):
     if engine.dialect.name == "sqlite" and sys.platform != "emscripten":
         # Lets the pages read while a job writes.
         event.listen(engine, "connect", lambda connection, _: connection.execute("PRAGMA journal_mode=WAL"))
+    if engine.dialect.name == "sqlite":
+        # What gets deleted is overwritten. Not every build of SQLite does that on its own.
+        event.listen(engine, "connect", lambda connection, _: connection.execute("PRAGMA secure_delete=ON"))
     Base.metadata.create_all(engine)
     add_missing_columns(engine)
     return sessionmaker(bind=engine, class_=Session, expire_on_commit=False)
