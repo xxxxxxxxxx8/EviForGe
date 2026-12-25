@@ -12,16 +12,14 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from eviforge.api.deps import Admin, Db, Editor, TheCase, TheEvidence, note_down, numbers_of
+from eviforge.api.deps import Admin, Db, Editor, TheCase, TheEvidence, largest_upload, note_down, numbers_of
 from eviforge.config import load_settings
 from eviforge.core.auth import ack_dependency, get_current_active_user
-from eviforge.core.db import get_setting
 from eviforge.core.ingest import ingest_file
 from eviforge.core.models import Evidence, Finding, FindingStatus, Job, JobStatus
 from eviforge.modules.kinds import recognise
 
 router = APIRouter(dependencies=[Depends(ack_dependency), Depends(get_current_active_user)])
-LARGEST_UPLOAD = 1 << 30
 
 
 class IngestRequest(BaseModel):
@@ -91,15 +89,10 @@ def _upload_name(raw: str | None) -> str:
     return "" if name in {".", ".."} else name
 
 
-def _largest(db: Db) -> int:
-    chosen = os.getenv("EVIFORGE_MAX_UPLOAD_BYTES") or get_setting(db, "max_upload_bytes")
-    return int(chosen) if chosen and int(chosen) > 0 else LARGEST_UPLOAD
-
-
 @router.post("/{case_id}/evidence/upload")
 def upload_evidence(request: Request, case: TheCase, db: Db, user: Editor, file: UploadFile = File(...), modified: float | None = Form(None)):
     """Add a file from the analyst's computer. Browsers know when it was last changed, so the page sends that along (in milliseconds)."""
-    name, most = _upload_name(file.filename), _largest(db)
+    name, most = _upload_name(file.filename), largest_upload(db)
     if not name:
         raise HTTPException(400, "Missing filename")
     folder = load_settings().data_dir / "uploads"
