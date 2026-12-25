@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
+import time
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
 from sqlalchemy import DateTime, String, Text, TypeDecorator, create_engine, event, inspect, text
-from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 from sqlalchemy.schema import CreateIndex
 
@@ -41,6 +43,22 @@ class Setting(Base):
 @lru_cache(maxsize=16)
 def create_session_factory(database_url: str):
     """One pool of connections for each database, with every table and column in place."""
+    until = time.monotonic() + 30
+    while True:
+        try:
+            return _open(database_url)
+        except DBAPIError as error:
+            if not _in_the_making(error) or time.monotonic() > until:
+                raise
+            time.sleep(0.05)
+
+
+def _in_the_making(error: DBAPIError) -> bool:
+    """Two processes can be the first to open a new database. What the other one has made is there at the next look. SQLite says it in words, PostgreSQL in numbers."""
+    return getattr(error.orig, "sqlstate", None) in {"23505", "42710", "42P07"} or bool(re.search("already exists|is locked", str(error.orig)))
+
+
+def _open(database_url: str):
     import eviforge.core.models  # noqa: F401  (its classes add the tables)
 
     options = {}
