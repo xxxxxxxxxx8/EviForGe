@@ -4,7 +4,6 @@ import json
 import os
 import uuid
 from collections import Counter
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -42,15 +41,22 @@ def _import_folder() -> Path:
     return folder if folder.exists() else Path.cwd() / "import"
 
 
+def _listed(path: Path) -> str:
+    """The name that the page shows and sends back. Linux allows bytes in a name that JSON cannot carry, so those are written out: caf\\xe9.txt."""
+    return os.fsencode(path.name).decode("utf-8", "backslashreplace")
+
+
 @router.get("/{case_id}/import-files")
 def list_import_files(case: TheCase):
     """Files that wait in the import folder. Large disk images are quicker that way than through a browser."""
+    from eviforge.modules.base import moment
+
     folder = _import_folder()
     files = []
     for path in sorted(folder.iterdir(), key=lambda path: path.name.lower()) if folder.exists() else []:
         if path.is_file():
             about = path.stat()
-            files.append({"name": path.name, "size": about.st_size, "mtime": datetime.fromtimestamp(about.st_mtime, timezone.utc).isoformat()})
+            files.append({"name": _listed(path), "size": about.st_size, "mtime": moment(about.st_mtime)})
     return {"root": str(folder), "files": files}
 
 
@@ -72,14 +78,14 @@ def _add(request: Request, db: Db, user: Editor, case_id: str, source: Path, act
 @router.post("/{case_id}/evidence")
 @router.post("/{case_id}/evidence/ingest")
 def ingest_evidence(request: Request, case: TheCase, wanted: IngestRequest, db: Db, user: Editor):
-    name = wanted.filename.strip()
-    if not name or name in {".", ".."} or "/" in name or "\\" in name:
+    name = wanted.filename
+    if name in {"", ".", ".."} or "/" in name:
         raise HTTPException(400, "Invalid filename")
     folder = _import_folder().resolve()
-    source = (folder / name).resolve()
-    if folder not in source.parents:
+    source = next((path.resolve() for path in folder.iterdir() if _listed(path) == name), None) if folder.is_dir() else None
+    if source and folder not in source.parents:
         raise HTTPException(403, "Access denied")
-    if not source.is_file():
+    if not source or not source.is_file():
         raise HTTPException(404, f"There is no {name} in the import folder")
     return _add(request, db, user, case.id, source, "evidence.ingest")
 
