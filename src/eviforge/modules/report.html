@@ -17,6 +17,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ case.name }}, report of {{ day(written) }}</title>
+{# A report may load nothing, so it says itself that it has no icon. Otherwise Firefox goes looking for one and writes an error into its console. #}
+<link rel="icon" href="data:,">
 <style>
 {{ fonts | safe }}
 :root { color-scheme: light; --ink: #15191c; --pencil: #505c65; --rule: #c4ccd1; --marker: #ffc400; --critical: #8c0a1e; --high: #bb1f36; --medium: #8f4f00; --low: #14608f; --good: #19663c; --head: "Barlow Condensed", "Arial Narrow", Barlow, sans-serif }

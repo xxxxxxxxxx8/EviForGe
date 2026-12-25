@@ -58,6 +58,14 @@ def test_the_report_tells_hints_from_judged_findings(client: TestClient) -> None
     assert "The door was open" not in dismissed
 
 
+def test_no_browser_has_to_look_for_an_icon(client: TestClient) -> None:
+    reply = client.get(f"/api/cases/{_case(client)}/report")
+    assert '<link rel="icon" href="data:,">' in reply.text
+    rules = reply.headers["content-security-policy"]
+    assert rules.startswith("default-src 'none'; img-src data:;")
+    assert "http" not in rules and "'self'" not in rules
+
+
 def test_every_line_of_the_contents_leads_somewhere(client: TestClient) -> None:
     page = _report(client, _case(client))
     targets = re.findall(r'href="#(\w+)"', page)
