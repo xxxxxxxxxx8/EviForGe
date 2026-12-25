@@ -67,6 +67,18 @@ def verify_password(plain_password, hashed_password):
 def get_password_hash(password):
     return pwd_context.hash(password)
 
+def sent_by_our_pages(request: Request) -> bool:
+    """Whether a request that changes something came from our own pages. Browsers add the cookie to requests from every website.
+
+    Sec-Fetch-Site says where a request comes from, but browsers leave it out over plain HTTP, and there the Origin has to fit.
+    X-EviForge is as good: another website may only send such a header after asking us, and we never say yes.
+    """
+    if request.method in {"GET", "HEAD", "OPTIONS"} or "x-eviforge" in request.headers:
+        return True
+    host = request.headers.get("host", "").lower()
+    return bool(host) and request.headers.get("origin", "").lower().partition("://")[2] == host
+
+
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     to_encode = data.copy()
     if expires_delta:
@@ -100,6 +112,8 @@ def get_current_user(request: Request, token: str | None = Depends(oauth2_scheme
     if not token:
         cookie_token = request.cookies.get("access_token")
         if cookie_token:
+            if not sent_by_our_pages(request):
+                raise HTTPException(403, "This request came from another website" if "origin" in request.headers else "A change that is signed in by cookie needs the header X-EviForge: 1")
             token = cookie_token[7:] if cookie_token.startswith("Bearer ") else cookie_token
     if not token:
         raise credentials_exception
