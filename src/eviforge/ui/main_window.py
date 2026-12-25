@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QFrame, QHBoxLayout
                                QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
 from eviforge.config import ACK_TEXT
+from eviforge.core.problem import Problem
 from eviforge.desktop_backend import DesktopBackend
 from eviforge.modules.base import count
 from eviforge.modules.names import safe_name
@@ -209,6 +210,8 @@ def emptied(layout) -> None:
 
 
 class MainWindow(QMainWindow):
+    last_asked = last_shown = 0
+
     def __init__(self, backend: DesktopBackend) -> None:
         super().__init__()
         self.backend, self.case, self.evidence, self.shown, self.leaving = backend, None, None, {}, False
@@ -235,7 +238,7 @@ class MainWindow(QMainWindow):
         column.addWidget(self.status)
         self.setCentralWidget(page)
         self.clock = QTimer(self, interval=900)
-        self.clock.timeout.connect(self.refresh)
+        self.clock.timeout.connect(lambda: self.last_asked > self.last_shown or self.refresh())
         self._name_light()
         self.errands.ask(backend.go_on)
         self.show_cases()
@@ -349,9 +352,33 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def refresh(self) -> None:
-        if self.case:
-            case, evidence, text = self.case, self.evidence, self.search.text().strip() or None
-            self.errands.ask(lambda: self.backend.stand(case, evidence, text), lambda stand: self._fill_case(stand) if (case, evidence) == (self.case, self.evidence) else None)
+        """Ask for the case as it is now. Answers may overtake each other, and an older one never replaces a newer one."""
+        if not self.case:
+            return
+        self.last_asked += 1
+        turn, case, evidence, text = self.last_asked, self.case, self.evidence, self.search.text().strip() or None
+
+        def look() -> dict[str, Any] | Exception:
+            try:
+                return self.backend.stand(case, evidence, text)
+            except Exception as problem:
+                return problem
+
+        def show(stand: dict[str, Any] | Exception) -> None:
+            if turn < self.last_shown:
+                return
+            self.last_shown = turn
+            if (case, evidence) != (self.case, self.evidence):
+                return
+            if isinstance(stand, Problem):
+                self.show_cases()
+                self.tell_trouble(str(stand))
+            elif isinstance(stand, Exception):
+                self.status.setText(f"The case cannot be read at the moment, but EviForge keeps trying: {safe(stand)}")
+                self.clock.start()
+            else:
+                self._fill_case(stand)
+        self.errands.ask(look, show)
 
     def _fill_case(self, stand: dict[str, Any]) -> None:
         running = sum(item["running"] for item in stand["exhibits"])
@@ -562,7 +589,7 @@ class MainWindow(QMainWindow):
     def look_inside(self, item: QListWidgetItem | None, *_) -> None:
         if item:
             path = item.data(Qt.ItemDataRole.UserRole)
-            self.errands.ask(lambda: self.backend.look_inside(path), self.inside.setPlainText)
+            self.errands.ask(lambda: self.backend.look_inside(path), lambda text: self.inside.setPlainText(text) if (now := self.files.currentItem()) and now.data(Qt.ItemDataRole.UserRole) == path else None)
 
     def save_copy(self) -> None:
         if item := self.files.currentItem():
