@@ -47,8 +47,8 @@ def test_findings_go_to_stdout_one_per_line_and_set_the_exit_code(files) -> None
     rows = [line.split("\t") for line in done.stdout.splitlines()]
     assert done.exit_code == 1
     assert rows[0][:4] == ["critical", "auth.log", "2026-03-14T02:27:11+00:00", "203.0.113.50 got in as sam after 35 wrong passwords"]
-    assert [row[0] for row in rows] == ["critical", "high", "high", "medium"] and all(len(row) == 5 for row in rows)
-    assert "4 findings in 2 files: 1 critical, 2 high, 1 medium." in done.stderr
+    assert [row[0] for row in rows] == ["critical", "high", "high", "high", "medium"] and all(len(row) == 5 for row in rows)
+    assert "5 findings in 2 files: 1 critical, 3 high, 1 medium." in done.stderr
 
 
 def test_nothing_found_is_zero_and_level_leaves_the_rest_out(files) -> None:
@@ -117,7 +117,7 @@ def test_the_report_is_written_from_a_case_that_is_gone_afterwards(files, tmp_pa
     page = Path("out.html").read_text()
     assert done.exit_code == 1 and "The report is in out.html" in done.stderr
     assert "A look at 2 files" in page and "203.0.113.50 got in as sam" in page and "Every entry carries the hash" in page
-    assert [line.split("\t")[0] for line in done.stdout.splitlines()] == ["critical", "high", "high", "medium"]
+    assert [line.split("\t")[0] for line in done.stdout.splitlines()] == ["critical", "high", "high", "high", "medium"]
     assert run("--report", "nowhere/out.html", "auth.log").exit_code == 2 and run("--report", ".", "auth.log").exit_code == 2
 
 

@@ -15,12 +15,17 @@ from pathlib import Path
 from typing import Any
 
 from eviforge.modules.base import FileModule, Skip, count, event, finding, moment, short
-from eviforge.modules.kinds import Kind, recognise
-from eviforge.modules.names import leaf, runs_when_opened, trick, visible
+from eviforge.modules.inventory import InventoryModule
+from eviforge.modules.kinds import Kind, decode, recognise, recognise_bytes
+from eviforge.modules.macros import MacrosModule
+from eviforge.modules.names import leaf, runs_when_opened, safe_name, suffixes, trick, visible
 from eviforge.modules.values import EMAIL, IPV4, TRAILING, URL, host_of, is_ip
 
 SWAPS = str.maketrans("013457", "oleast")
-CONTAINERS = {".zip", ".rar", ".7z", ".iso", ".img", ".html", ".htm"}
+MOST_SAVED = 1_000
+DISKS = {".iso", ".img", ".vhd", ".vhdx", ".ima"}
+SMUGGLES = re.compile(r"\batob\s*\(|\bnew\s+Blob\b|createObjectURL|msSaveOrOpenBlob", re.I)
+ASKS_PASSWORD = re.compile(r"<input[^>]{0,500}\btype\s*=\s*[\"']?password", re.I)
 # The address stands in angle brackets. Everything in front of it is a name that the sender chose, even when it looks like an address.
 PERSON = re.compile(r'((?:"(?:[^"\\]|\\.)*"|=\?[^?]*\?[bq]\?[^?]*\?=|[^<"])*+)<([^<>]*)>', re.I)
 
@@ -136,6 +141,16 @@ def when(text: str) -> str | None:
         return None
 
 
+def parts_of(message: Message) -> Iterator[Message]:
+    """The parts of a mail. A mail that is attached to it speaks for itself later."""
+    todo = [message]
+    while todo:
+        part = todo.pop()
+        yield part
+        if part.is_multipart() and part.get_content_maintype() == "multipart":
+            todo += reversed(part.get_payload())
+
+
 def text_in(part: Message) -> str:
     data = part.get_payload(decode=True) or b""
     for page in (part.get_content_charset("utf-8"), "utf-8"):
@@ -148,7 +163,7 @@ def text_in(part: Message) -> str:
 
 def bodies(message: Message) -> tuple[str, list[dict[str, str]]]:
     plain, links = [], []
-    for part in message.walk():
+    for part in parts_of(message):
         if part.get_content_maintype() != "text" or part.get_filename():
             continue
         text = text_in(part)
@@ -165,19 +180,65 @@ def bodies(message: Message) -> tuple[str, list[dict[str, str]]]:
     return "\n\n".join(dict.fromkeys(plain)), list(unique.values())
 
 
-def attachments(message: Message, out: Path, number: int) -> list[dict[str, Any]]:
+def attachments(message: Message, out: Path, known: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
+    """Saves what is attached to a mail and looks into it. The same file in many mails is kept once."""
     found = []
-    for part in message.walk():
+    for part in parts_of(message):
         name = decoded(part.get_filename() or "")
-        if part.is_multipart() or not (name or part.get_content_disposition() == "attachment"):
+        if part.is_multipart() or part.get_content_maintype() == "text" and not name and part.get_content_disposition() != "attachment":
             continue
         data = part.get_payload(decode=True) or b""
-        out.mkdir(parents=True, exist_ok=True)
-        saved = out / f"{number:04d}-{len(found):02d}.bin"
-        saved.write_bytes(data)
-        found.append({"name": visible(leaf(name or "attachment")), "real_name": name, "size": len(data), "kind": recognise(saved).name, "family": recognise(saved).family,
-                      "said_to_be": part.get_content_type(), "sha256": hashlib.sha256(data).hexdigest(), "saved_as": f"{out.name}/{saved.name}"})
+        name = name or "attachment" + "".join(recognise_bytes(data).suffixes[:1])
+        key = name, hashlib.sha256(data).hexdigest()
+        if key not in known and len(known) < MOST_SAVED:
+            out.mkdir(parents=True, exist_ok=True)
+            saved = out / f"{len(known) + 1:03d}-{safe_name(name)}"
+            saved.write_bytes(data)
+            kind = recognise(saved)
+            known[key] = {"name": visible(leaf(name)), "real_name": name, "size": len(data), "kind": kind.name, "family": kind.family, "said_to_be": part.get_content_type(),
+                          "sha256": key[1], "saved_as": f"{out.name}/{saved.name}", "traps": look_inside(saved, visible(leaf(name)), kind)}
+        if key in known:
+            found.append(known[key])
     return found
+
+
+def look_inside(saved: Path, name: str, kind: Kind) -> list[dict[str, Any]]:
+    """What the modules for documents and archives say about an attachment, under the name it had in the mail."""
+    module = MacrosModule() if MacrosModule().fits(kind) else InventoryModule() if kind.family == "archive" else None
+    if not module:
+        return judge_page(saved, name) if kind.name == "Web page" or suffixes(name)[-1:] in ([".html"], [".htm"], [".svg"]) else []
+    try:
+        seen = module.look(saved, saved.with_name(f"{saved.name}-inside"))["findings"]
+    except Skip:
+        return []
+    except Exception as error:
+        # One strange attachment must not hide the rest of the mail.
+        return [finding(f"The attachment {name} cannot be examined", "low", f"{short(str(error), 200) or type(error).__name__}. It was saved as it is.", where=name)]
+    return [{**item, "title": item["title"].replace(saved.name, f"The attachment {name}"), "why": item["why"].replace(saved.name, name), "where": (item["where"] or name).replace(saved.name, name)} for item in seen]
+
+
+def judge_page(saved: Path, name: str) -> list[dict[str, Any]]:
+    text = decode(saved.read_bytes()[:4 << 20]) or ""
+    if ASKS_PASSWORD.search(text):
+        page = Links()
+        page.feed(text)
+        target = next((link["to"] for link in page.links if host_of(link["to"]) and "://" in link["to"]), "")
+        return [finding(f"The attachment {name} asks for a password", "high", "A login page never comes as a file. This one imitates a service" + (f" and sends what is typed in to {short(target, 200)}." if target else "."), where=target or name)]
+    if SMUGGLES.search(text):
+        return [finding(f"The attachment {name} puts a file together in the browser", "high", "The page carries the file as text and builds it when somebody opens it, so that no filter sees it on the way.", where=name)]
+    if re.search(r"<script\b", text, re.I):
+        return [finding(f"The attachment {name} is a page with a script", "medium", "An honest page is a link, not an attachment. Read the script before anybody opens it.", where=name)]
+    return []
+
+
+def carried(message: Message, attached: list[dict[str, Any]], out: Path, limit: int) -> Iterator[Message]:
+    """The mails that are attached to a mail, for example because somebody forwarded a suspicious one."""
+    for part in parts_of(message):
+        if part.get_content_type() in {"message/rfc822", "message/global"} and part.is_multipart():
+            yield part.get_payload(0)
+    for item in attached:
+        if item["family"] == "mail":
+            yield from messages(out.parent / item["saved_as"], Kind(item["kind"], "mail"), limit)
 
 
 def judge(mail: dict[str, Any], message: Message) -> list[dict[str, Any]]:
@@ -219,10 +280,14 @@ def judge(mail: dict[str, Any], message: Message) -> list[dict[str, Any]]:
         why = trick(item["real_name"] or "")
         if why:
             say(f"The attachment {item['name']} hides what it is", "high", f"Look closely at the name: {why}.", item["saved_as"])
+        elif set(suffixes(item["name"])[-1:]) & DISKS or item["family"] in {"disk", "image"}:
+            say(f"The attachment {item['name']} is a disk image", "high", "Windows opens it like a USB stick, and the programs on it start without the usual warning about files from the internet.", item["saved_as"])
         elif item["family"] == "program" or runs_when_opened(item["name"]):
-            say(f"The attachment {item['name']} is a program", "high", f"Opening it runs code. By its contents it is a {item['kind']}.", item["saved_as"])
-        elif "." + item["name"].rsplit(".", 1)[-1].lower() in CONTAINERS:
-            say(f"The attachment {item['name']} can carry other files", "low", "Add it to the case as evidence of its own to see what is inside.", item["saved_as"])
+            say(f"The attachment {item['name']} is a program", "high", f"Opening it runs code. The contents say {item['kind']}.", item["saved_as"])
+        for trap in item["traps"]:
+            say(trap["title"], trap["severity"], f"{trap['why']} It came with the mail “{title}”.", trap["where"])
+        if item["kind"] in {"RAR archive", "7z archive", "Windows cabinet", "Zstandard archive"}:
+            say(f"The attachment {item['name']} can carry other files", "low", "An archive of this kind cannot be opened here. Unpack it elsewhere and add what is inside.", item["saved_as"])
     return found
 
 
@@ -237,8 +302,13 @@ class EmailModule(FileModule):
         kind = recognise(path)
         if kind.family != "mail" and path.suffix.lower() not in {".eml", ".mbox"}:
             raise Skip("Not a mail or a mailbox")
-        mails, findings, events = [], [], []
-        for number, message in enumerate(messages(path, kind, max_messages)):
+        mails, findings, events, known = [], [], [], {}
+        sources = [(messages(path, kind, max_messages), None)]
+        while sources and len(mails) < max_messages:
+            message = next(sources[-1][0], None)
+            if message is None:
+                sources.pop()
+                continue
             name, address = (people(message, "From") or [("", "")])[0]
             text, links = bodies(message)
             hops = [{"text": short(hop, 300), "time": when(hop), "ip": next(iter(IPV4.findall(hop)), None)} for hop in reversed(all_headers(message, "Received"))]
@@ -247,13 +317,16 @@ class EmailModule(FileModule):
                 "subject": header(message, "Subject"), "from": header(message, "From"), "from_name": name, "from_address": address,
                 "to": header(message, "To"), "cc": header(message, "Cc"), "reply_to": reply[0][1] if reply else "",
                 "date": when(header(message, "Date")), "message_id": header(message, "Message-ID"), "program": header(message, "X-Mailer") or header(message, "User-Agent"),
-                "text": text[:20_000], "links": links[:200], "hops": hops, "attachments": attachments(message, out, number),
+                "text": text[:20_000], "links": links[:200], "hops": hops, "attachments": attachments(message, out, known), "attached_to": sources[-1][1],
             }
+            sources.append((carried(message, mail["attachments"], out, max_messages), mail["subject"] or "a mail without a subject"))
             mails.append(mail)
             findings += judge(mail, message)
             events.append(event(mail["date"], f"Mail from {mail['from_address'] or 'an unknown sender'}: {short(mail['subject'] or 'no subject', 80)}", "mail"))
         if not mails:
             raise Skip("The mailbox is empty")
+        if len(known) == MOST_SAVED:
+            findings.append(finding(f"{path.name} has more attachments than were saved", "low", f"Only the first {MOST_SAVED:,} different ones were saved and examined.", where=path.name))
         attached = sum(len(mail["attachments"]) for mail in mails)
         summary = f"{count(len(mails), 'mail')} with {count(sum(len(mail['links']) for mail in mails), 'link')} and {count(attached, 'attachment')}"
         return {"summary": summary, "messages_count": len(mails), "messages": mails, "findings": findings, "events": events}
