@@ -64,10 +64,10 @@ class Guard:
                 headers.setdefault("X-Frame-Options", "SAMEORIGIN")
                 if scope["path"].startswith("/web"):
                     headers.setdefault("Content-Security-Policy", PAGES)
-                if scope["path"].startswith(("/web", "/static")):
+                if scope["path"].startswith("/static"):
                     headers.setdefault("Cache-Control", "no-cache")
-                elif scope["path"].startswith("/api"):
-                    # Otherwise the browser keeps evidence, hands it out after signing out, and the custody log misses the next download.
+                elif scope["path"].startswith(("/api", "/web")):
+                    # Otherwise the browser keeps evidence and whole pages. It shows them after signing out, and the custody log misses the next download.
                     headers.setdefault("Cache-Control", "no-store")
             await send(message)
 

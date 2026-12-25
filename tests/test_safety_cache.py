@@ -27,7 +27,7 @@ def test_a_browser_may_not_keep_what_the_server_tells(client: TestClient) -> Non
     exhibit = client.post(f"/api/cases/{case}/evidence/upload", files={"file": ("note.txt", b"evidence")}).json()["id"]
     paths = ("/api/cases", f"/api/cases/{case}/evidence/{exhibit}/download", f"/api/cases/{case}/report", f"/api/cases/{case}/export", "/api/cases/missing")
     assert {path: client.get(path).headers.get("cache-control") for path in paths} == dict.fromkeys(paths, "no-store")
-    assert {client.get(path).headers["cache-control"] for path in ("/web", "/static/app.css")} == {"no-cache"}
+    assert client.get("/static/app.css").headers["cache-control"] == "no-cache"
     client.cookies.clear()
     refused = client.get(paths[1])
     assert (refused.status_code, refused.headers["cache-control"]) == (401, "no-store")
