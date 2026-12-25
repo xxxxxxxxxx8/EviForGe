@@ -22,7 +22,7 @@ USUAL = {"shell": "explorer.exe", "userinit": "userinit.exe"}
 
 
 def file_time(value: int) -> str | None:
-    return moment(WINDOWS_ZERO + timedelta(microseconds=value // 10)) if 0 < value < 1 << 62 else None
+    return moment(WINDOWS_ZERO + timedelta(microseconds=value // 10)) if 0 < value < 1 << 61 else None
 
 
 class Hive:

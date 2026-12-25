@@ -86,7 +86,7 @@ def closest(events: list[dict[str, Any]], findings: list[dict[str, Any]]) -> lis
         try:
             date = datetime.fromisoformat(item["time"] or "").replace(tzinfo=None)
             windows.append(((date - AROUND).isoformat(), (date + AROUND).isoformat()))
-        except ValueError:
+        except (OverflowError, ValueError):
             continue
     near = [event for event in events if any(start <= event["time"][:19] <= end for start, end in windows)]
     return (near or events)[:MOST_EVENTS]
