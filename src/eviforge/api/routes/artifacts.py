@@ -3,12 +3,13 @@ from __future__ import annotations
 import csv
 import json
 import os
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from eviforge.api.deps import Db, TheCase, note_down, numbers_of
 from eviforge.config import load_settings
@@ -19,6 +20,7 @@ router = APIRouter(dependencies=[Depends(ack_dependency), Depends(get_current_ac
 LARGEST_PREVIEW = 1 << 20
 MOST_ROWS = 200
 MOST_LINES = 400
+DEEPEST = 100
 # Recovered files are evidence, and evidence can be hostile. Only our own reports may open as a page.
 SHOWN_AS_PAGE = {"reports"}
 REPORT_RULES = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; sandbox allow-modals allow-popups"
@@ -30,7 +32,7 @@ def safe_artifact_path(case_id: str, raw: str, *, allow_root: bool = False) -> P
     parts = [part for part in raw.split("/") if part]
     if not parts and allow_root:
         return root
-    if not parts or raw.startswith("/") or "\\" in raw or any(part in {".", ".."} for part in parts):
+    if not parts or raw.startswith("/") or "\\" in raw or "\0" in raw or any(part in {".", ".."} for part in parts):
         raise HTTPException(400, "Invalid path")
     target = root.joinpath(*parts).resolve()
     if root not in target.parents:
@@ -88,14 +90,37 @@ def _largest(db: Db) -> int:
     return int(chosen) if chosen and int(chosen) > 0 else LARGEST_PREVIEW
 
 
+def _nested(data: Any, room: int = DEEPEST) -> bool:
+    """Whether lists and objects lie in each other more deeply than a page can show."""
+    inside = data.values() if isinstance(data, dict) else data
+    return not room or any(_nested(item, room - 1) for item in inside if isinstance(item, (dict, list)))
+
+
+def _from_json(text: str) -> Any:
+    """What the text says, or a ValueError if no browser could read it. Files from evidence hold ten thousand lists in each other, or numbers that only Python knows, such as NaN."""
+    try:
+        data = json.loads(text)
+        json.dumps(data, allow_nan=False)
+    except RecursionError:
+        raise ValueError("Nested too deeply") from None
+    if isinstance(data, (dict, list)) and _nested(data):
+        raise ValueError("Nested too deeply")
+    return data
+
+
 def _lines_as_json(text: str) -> list[Any]:
     rows = []
     for line in filter(str.strip, text.splitlines()[:MOST_ROWS]):
         try:
-            rows.append(json.loads(line))
+            rows.append(_from_json(line))
         except ValueError:
             rows.append({"_raw": line})
     return rows
+
+
+def _as_json(shown: dict[str, Any]) -> Response:
+    """The usual way to answer stumbles over half a character, such as \\ud800 alone."""
+    return Response(json.dumps(shown), media_type="application/json")
 
 
 @router.get("/cases/{case_id}/artifacts/file")
@@ -112,12 +137,11 @@ def preview_artifact_file(case: TheCase, path: str, db: Db):
         return {**shown, "kind": "binary"}
     text, lines = raw.decode("utf-8", "replace"), raw.count(b"\n")
     if target.suffix == ".json":
-        try:
-            return {**shown, "kind": "json", "data": json.loads(text or "null")}
-        except ValueError:
-            pass
+        with suppress(ValueError):
+            return _as_json({**shown, "kind": "json", "data": _from_json(text or "null")})
     if target.suffix == ".jsonl":
-        return {**shown, "kind": "jsonl", "data": _lines_as_json(text), "truncated": lines > MOST_ROWS}
+        return _as_json({**shown, "kind": "jsonl", "data": _lines_as_json(text), "truncated": lines > MOST_ROWS})
     if target.suffix == ".csv":
-        return {**shown, "kind": "csv", "rows": list(csv.reader(text.splitlines()[:MOST_ROWS])), "truncated": lines > MOST_ROWS}
+        with suppress(csv.Error):
+            return {**shown, "kind": "csv", "rows": list(csv.reader(text.splitlines()[:MOST_ROWS])), "truncated": lines > MOST_ROWS}
     return {**shown, "kind": "text", "text": "\n".join(text.splitlines()[:MOST_LINES]), "truncated": lines > MOST_LINES}
