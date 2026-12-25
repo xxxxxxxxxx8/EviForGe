@@ -11,7 +11,7 @@ from jinja2 import Environment, FileSystemLoader
 
 from eviforge import __version__
 from eviforge.config import ACK_TEXT, load_settings
-from eviforge.core.custody import iter_entries, verify_chain
+from eviforge.core.custody import LOG_CHANGED, UNREADABLE, iter_entries, verify_chain
 from eviforge.core.db import create_session_factory, get_setting
 from eviforge.core.indexer import threads
 from eviforge.core.models import Case, Evidence, Finding, FindingStatus, Job, JobStatus
@@ -23,10 +23,13 @@ LEVELS = ("critical", "high", "medium", "low")
 MOST_EVENTS = 250
 AROUND = timedelta(minutes=10)
 WORDS = {
-    "case.create": "Opened the case", "case.change": "Changed the case", "evidence.ingest": "Added {filename}", "evidence.examine": "Had {filename} examined",
-    "evidence.download": "Downloaded {filename}", "job.enqueue": "Started {module}", "job.complete": "{module} finished", "job.failed": "{module} failed",
-    "finding.change": "Marked “{title}” as {status}", "finding.add": "Wrote down “{title}”", "event.add": "Added “{what}” to the timeline", "case.export": "Exported the case", "watchlist.add": "Put {value} on the watchlist",
-    "watchlist.remove": "Took {value} off the watchlist",
+    "case.create": "Opened the case", "case.change": "Changed the case", "case.sample": "Opened the sample case", "case.report": "Opened the report", "case.export": "Exported the case",
+    "evidence.ingest": "Added {filename}", "evidence.note": "Changed the note about {filename}", "evidence.examine": "Had {filename} examined", "evidence.download": "Downloaded {filename}",
+    "evidence.changed": "Noticed that the stored copy of {filename} is no longer the file that was added",
+    "job.enqueue": "Started {module}", "job.complete": "{module} finished", "job.failed": "{module} failed", "finding.change": "Marked “{title}” as {status}", "finding.add": "Wrote down “{title}”",
+    "event.add": "Added “{what}” to the timeline", "event.remove": "Took “{what}” off the timeline", "watchlist.add": "Put {value} on the watchlist", "watchlist.remove": "Took {value} off the watchlist",
+    "privacy.request": "Wrote down a request to {provider}", "privacy.change": "Marked the request to {provider} as {status}", "privacy.attachment": "Attached {filename} to the request to {provider}",
+    LOG_CHANGED: "Noticed that somebody removed or added entries before this one", UNREADABLE: "This entry cannot be read",
 }
 
 
@@ -45,13 +48,25 @@ def bytes_in_words(size: int) -> str:
 
 def custody_in_words(action: str, details: dict[str, Any], names: dict[str, str]) -> str:
     known = defaultdict(lambda: "something", {key: str(value) for key, value in details.items()})
+    known["status"] = known["status"].replace("_", " ")
     known["filename"] = known.get("filename") or names.get(details.get("evidence_id", ""), "a file")
     text = WORDS.get(action, action).format_map(known)
-    if action.startswith("job.") and details.get("evidence_id"):
+    if action == "case.change":
+        text = " and ".join(_changes(details)) or text
+    elif action == "job.complete" and details.get("status") == "SKIPPED":
+        text = f"{known['module']} had nothing to read in {names.get(details.get('evidence_id', ''), 'the case')}"
+    elif action.startswith("job.") and details.get("evidence_id"):
         text += f" with {names.get(details['evidence_id'], 'a file')}"
     if details.get("error"):
         text += f": {str(details['error']).splitlines()[0][:200]}"
     return text
+
+
+def _changes(details: dict[str, Any]) -> list[str]:
+    found = [f"Renamed the case to “{details['name']}”"] if details.get("name") else []
+    found += ["Changed the note of the case"] if "note" in details else []
+    found += ["Closed the case" if details["closed"] else "Opened the case again"] if "closed" in details else []
+    return [text if not index else text[0].lower() + text[1:] for index, text in enumerate(found)]
 
 
 def custody_of(case_id: str, names: dict[str, str]) -> dict[str, Any]:
