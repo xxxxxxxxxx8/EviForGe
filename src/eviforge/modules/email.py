@@ -13,15 +13,23 @@ from email.utils import getaddresses, parsedate_to_datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, unquote
 
 from eviforge.modules.base import FileModule, Skip, count, event, finding, moment, short
 from eviforge.modules.inventory import InventoryModule
 from eviforge.modules.kinds import Kind, decode, recognise, recognise_bytes
 from eviforge.modules.macros import MacrosModule
 from eviforge.modules.names import leaf, runs_when_opened, safe_name, suffixes, trick, visible
-from eviforge.modules.values import EMAIL, IPV4, TRAILING, URL, host_of, is_ip
+from eviforge.modules.values import EMAIL, IPV4, TRAILING, URL, host_of, is_ip, is_outside
 
-SWAPS = str.maketrans("013457", "oleast")
+# Digits, Cyrillic letters and Greek letters that pass for a Latin one.
+SWAPS = str.maketrans("013457\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0456\u0458\u0455\u04bb\u0501\u051b\u051d\u04cf\u03bf\u03b1\u03c1\u03bd\u03b9\u03ba", "oleastaeopcyxijshdqwloapvik")
+FAMOUS = set("paypal google gmail microsoft outlook office apple icloud amazon netflix facebook instagram whatsapp linkedin twitter dropbox docusign adobe ebay fedex mastercard spotify github "
+             "steam telegram binance coinbase booking yahoo wellsfargo santander barclays revolut klarna sparkasse postbank commerzbank".split())
+REGISTRIES = {"co", "com", "org", "net", "gov", "gob", "edu", "ac", "or", "ne", "go", "nom", "mil", "ltd", "plc", "sch", "nhs", "asn"}
+FILES = {"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "htm", "html", "php", "js", "json", "xml", "jpg", "png", "gif", "zip", "exe", "md", "py"}
+# Mail filters and search engines wrap links into their own. The real target is in the part named here.
+WRAPPERS = {"safelinks.protection.outlook.com": "url", "urldefense.proofpoint.com": "u", "www.google.com": "q", "l.facebook.com": "u"}
 MOST_SAVED = 1_000
 DISKS = {".iso", ".img", ".vhd", ".vhdx", ".ima"}
 SMUGGLES = re.compile(r"\batob\s*\(|\bnew\s+Blob\b|createObjectURL|msSaveOrOpenBlob", re.I)
@@ -67,21 +75,41 @@ def domain_of(address: str) -> str:
 
 def base_domain(host: str) -> str:
     parts = host.split(".")
-    keep = 3 if len(parts) > 2 and len(parts[-1]) == 2 and len(parts[-2]) <= 3 else 2
-    return ".".join(parts[-keep:])
+    return ".".join(parts[-3 if len(parts) > 2 and len(parts[-1]) == 2 and parts[-2] in REGISTRIES else -2:])
 
 
-def looks_like(domain: str) -> str | None:
-    """The domain this one imitates by swapping letters for digits, or None."""
-    name = domain.split(".")[0]
-    if domain.startswith("xn--") or ".xn--" in domain:
-        try:
-            return domain.encode("ascii").decode("idna")
-        except UnicodeError:
-            return domain
-    plain = name.translate(SWAPS)
-    inside = re.search(r"[a-z][013457]+[a-z]", name)
-    return domain.replace(name, plain, 1) if inside and plain != name else None
+def looks_like(domain: str, said: str) -> str | None:
+    """The domain this one imitates by swapping letters, or None. Honest names hold digits too, so the plain word has to be famous or part of what the sender says about itself."""
+    try:
+        domain = domain.encode("ascii").decode("idna") if "xn--" in domain else domain
+    except UnicodeError:
+        pass
+    words = FAMOUS | set(re.findall(r"[a-z]{4,}", said.lower()))
+    for part in re.split(r"[.-]", domain):
+        for plain in (part.translate(SWAPS), part.replace("1", "i").translate(SWAPS), part.replace("rn", "m"), part.replace("vv", "w")):
+            if plain != part and plain in words:
+                return domain.replace(part, plain, 1)
+    return None
+
+
+def shown_host(text: str) -> str:
+    """The address that a reader believes to see in the text of a link, or nothing."""
+    text = text.strip().lower()[:500]
+    match = URL.search(text) or re.search(r"\bwww\.(?:[a-z0-9-]+\.)+[a-z]{2,}", text) or re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?", text)
+    host = host_of(match.group()) if match else ""
+    return "" if host.rsplit(".", 1)[-1] in FILES else host
+
+
+def unwrapped(address: str) -> str:
+    """The real target of a link that a filter on the way replaced by one of its own."""
+    host = host_of(address)
+    if host == "urldefense.com" and (inner := re.search(r"/v3/__(.+?)__;", address)):
+        return inner[1]
+    key = next((key for wrapper, key in WRAPPERS.items() if host == wrapper or host.endswith("." + wrapper)), "")
+    inner = parse_qs(address.partition("?")[2].partition("#")[0]).get(key, [""])[0]
+    if host == "urldefense.proofpoint.com":
+        inner = unquote(inner.replace("-", "%").replace("_", "/"))
+    return inner if "://" in inner else address
 
 
 def parse(data: bytes) -> Message:
@@ -176,6 +204,7 @@ def bodies(message: Message) -> tuple[str, list[dict[str, str]]]:
         plain.append(text.strip())
     unique = {}
     for link in links:
+        link["to"] = unwrapped(link["to"])
         unique.setdefault(link["to"], link)
     return "\n\n".join(dict.fromkeys(plain)), list(unique.values())
 
@@ -254,28 +283,33 @@ def judge(mail: dict[str, Any], message: Message) -> list[dict[str, Any]]:
     if others:
         say("A mail names more than one sender", "medium", f"Mail programs show only one of them. Besides {mail['from_address']} the mail “{title}” names {others[0]}.", others[0])
     sender = domain_of(mail["from_address"])
-    copy = looks_like(sender)
+    home, circular = base_domain(sender), any(all_headers(message, name) for name in ("List-Id", "List-Post", "List-Unsubscribe"))
+    copy = looks_like(sender, f"{mail['from_name']} {mail['subject']}")
     if copy:
         say(f"The sender's domain imitates {copy}", "high", f"The mail “{title}” comes from {sender}. Read it letter by letter.", sender)
     claimed = EMAIL.search(mail["from_name"])
-    if claimed and domain_of(claimed.group()) != sender:
+    if claimed and base_domain(domain_of(claimed.group())) != home:
         say(f"The sender's name shows a different address: {claimed.group()}", "high", f"Mail programs often show only the name. The real address is {mail['from_address']}.", mail["from_address"])
     reply = domain_of(mail["reply_to"]) if mail["reply_to"] else ""
-    if reply and base_domain(reply) != base_domain(sender):
-        say("Answers go to someone else", "medium", f"The mail “{title}” comes from {sender}, but a reply would go to {mail['reply_to']}.", mail["reply_to"])
-    checks = " ".join(all_headers(message, "Authentication-Results")).lower()
+    # Answers to a mailing list go to the list, which is among the receivers.
+    known = " ".join([mail["to"], mail["cc"], *all_headers(message, "List-Id"), *all_headers(message, "List-Post")]).lower()
+    if reply and base_domain(reply) != home and mail["reply_to"].lower() not in known:
+        say("Answers go to someone else", "low" if circular else "medium", f"The mail “{title}” comes from {sender}, but a reply would go to {mail['reply_to']}.", mail["reply_to"])
+    # The server that received the mail writes on top. What stands below under another name can be the sender's own invention.
+    checks = all_headers(message, "Authentication-Results")
+    checks = " ".join(text for text in checks if text.split(";")[0] == checks[0].split(";")[0]).lower()
     failed = [name for name in ("spf", "dkim", "dmarc") if re.search(rf"\b{name}=(fail|softfail|permerror)", checks)]
-    if failed:
+    if failed and "dmarc=pass" not in checks:
         say("The mail server could not confirm the sender", "medium", f"{', '.join(failed).upper()} failed for “{title}”. Anyone could have written that sender address.", sender)
     for link in mail["links"]:
-        host, shown = host_of(link["to"]), URL.search(link["shown"]) or re.search(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", link["shown"].lower())
-        if shown and host and base_domain(host_of(shown.group())) != base_domain(host):
-            say(f"A link says {short(link['shown'], 50)} but opens {host}", "high", "The text and the target of the link do not match. That is the oldest trick in phishing.", link["to"])
-        elif is_ip(host):
+        host, shown = host_of(link["to"]), shown_host(link["shown"])
+        if shown and host and base_domain(shown) != base_domain(host) != home:
+            say(f"A link says {short(link['shown'], 50)} but opens {host}", "medium" if circular else "high", "The text and the target of the link do not match. " + ("Newsletters count clicks that way, phishing uses it too." if circular else "That is the oldest trick in phishing."), link["to"])
+        elif is_ip(host) and is_outside(host):
             say(f"A link goes to the bare address {host}", "medium", "Serious senders use a name, not a number.", link["to"])
-    strangers = sorted({base_domain(host_of(link["to"])) for link in mail["links"] if link["to"].lower().startswith("http")} - {base_domain(sender), ""})
-    if copy and strangers:
-        say(f"The mail wants a click on {strangers[0]}", "high", f"The link does not even belong to the sender: {mail['links'][0]['to']}", mail["links"][0]["to"])
+    stranger = next((link["to"] for link in mail["links"] if link["to"].lower().startswith("http") and base_domain(host_of(link["to"])) not in {home, ""}), "")
+    if copy and stranger:
+        say(f"The mail wants a click on {base_domain(host_of(stranger))}", "high", f"The link does not even belong to the sender: {short(stranger, 200)}", stranger)
     for item in mail["attachments"]:
         why = trick(item["real_name"] or "")
         if why:
