@@ -3,24 +3,77 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>EviForge, a forensics workspace in your browser</title>
-  <meta name="description" content="Open a sample case, run the modules and add your own files. Nothing leaves your computer.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><g fill='none' stroke='%232ce5a7' stroke-width='2' stroke-linecap='round'><circle cx='6.5' cy='6.5' r='4.5'/><path d='M10 10l4.5 4.5'/></g></svg>">
+  <title>EviForge, a workbench for digital evidence</title>
+  <meta name="description" content="EviForge examines mails, logs, disk images and network captures, and shows what happened, when, and how it knows. Try it on an invented case, right in the browser.">
+  <meta property="og:title" content="EviForge, a workbench for digital evidence">
+  <meta property="og:description" content="Try it on an invented case, right in the browser.">
+  <meta property="og:image" content="https://xxxxxxxxxx8.github.io/EviForGe/program/pictures/bench.webp">
+  <!-- A download from the case counts as something that the frame opens, at least in Firefox. Hence the blob. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'">
+  <link rel="icon" type="image/svg+xml" href="program/static/icon.svg">
+  <link rel="preload" href="program/static/fonts/barlowcondensed-semibold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="program/static/fonts/barlow-regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="program/static/app.css">
   <link rel="stylesheet" href="program/style.css">
+  <script src="program/static/js/theme.js"></script>
   <script type="module" src="program/page.js"></script>
 </head>
-<body>
-  <p id="note">
-    <span class="usual">This is EviForge itself, running inside your tab. Files you add stay on your computer.</span>
-    <span class="out">Want back in? Name and password are both <b>demo</b>.</span>
-    <a href="https://github.com/xxxxxxxxxx8/EviForGe">Read the code</a>
-  </p>
-  <main id="start">
-    <h1>Opening the case</h1>
-    <div class="thread"></div>
-    <p id="step" role="status">Fetching Python and its libraries</p>
-    <noscript>The demo runs in JavaScript and WebAssembly, so please allow scripts for this page.</noscript>
-  </main>
-  <iframe title="EviForge" hidden></iframe>
+<body data-view="front" data-state="loading">
+  <div id="front">
+    <header class="top">
+      <span class="brand"><img src="program/static/icon.svg" alt="" width="28" height="28">EviForge</span>
+      <div class="who">
+        <a class="button quiet" href="https://github.com/xxxxxxxxxx8/EviForGe">Source code</a>
+        <button type="button" class="quiet" id="light">Turn the light off</button>
+      </div>
+    </header>
+    <main>
+      <div class="page hello">
+        <h1>A workbench for digital evidence</h1>
+        <p>EviForge examines mails, logs, disk images and network captures, and shows what happened, when, and how it knows. Open the invented case and look around: the real program runs right here in this browser tab.</p>
+      </div>
+      <div class="scene">
+        <div class="page">
+          <div class="begin">
+            <button type="button" class="main" id="open">Open the case</button>
+            <p id="state"></p>
+          </div>
+          <div class="loading" id="loading" role="progressbar" aria-label="Loading the program" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <svg class="tent" viewBox="0 0 80 70" aria-hidden="true"><path class="ground-shadow" d="M2 63h74l3 5H9z"/><path class="side" d="M57 8l7 3 13 52-6 3z"/><path class="face" d="M17 8h40l14 58H3z"/><text x="37" y="50">0</text></svg>
+            <div class="ruler"><i></i></div>
+            <div class="marks"></div>
+          </div>
+          <div class="trouble" id="trouble" role="alert" hidden>
+            <h2></h2>
+            <p></p>
+            <div class="buttons"><button type="button" class="main" id="again">Try again</button><a class="button" href="https://github.com/xxxxxxxxxx8/EviForGe#start-it">Install EviForge instead</a></div>
+            <p class="soft"></p>
+          </div>
+          <noscript><p>The program runs inside your browser, so this page needs JavaScript. Without it you can read the <a href="https://github.com/xxxxxxxxxx8/EviForGe">source code</a> and install EviForge on your own computer.</p></noscript>
+          <figure class="workspace" id="workspace">
+            <picture class="lit"><source media="(max-width: 40rem)" srcset="program/pictures/bench-phone.webp" width="358" height="815"><img src="program/pictures/bench.webp" alt="The invented case in EviForge: six numbered evidence markers, a time scale of the night, and the findings, the worst first" width="1312" height="820" loading="lazy"></picture>
+            <picture class="unlit"><source media="(max-width: 40rem)" srcset="program/pictures/darkroom-phone.webp" width="358" height="815"><img src="program/pictures/darkroom.webp" alt="The invented case in EviForge with the light turned off: six numbered evidence markers, a time scale of the night, and the findings, the worst first" width="1312" height="820" loading="lazy"></picture>
+          </figure>
+          <div class="said">
+            <section><h2>Every file gets a marker</h2><p>Its number goes with it through the case and into the report. A log keeps who did what with the file, and when.</p></section>
+            <section><h2>One scale for the whole night</h2><p>Mails, logins and downloads stand on the same line, so you see what led to what.</p></section>
+            <section><h2>Each finding says why</h2><p>What was seen, why it matters, when, and in which file. You confirm it or dismiss it.</p></section>
+          </div>
+        </div>
+      </div>
+      <div class="page said">
+        <section><h2>What you add stays here</h2><p>You can drop files of your own into the case. They are read inside this tab and never uploaded, and they are gone when you close it.</p></section>
+        <section><h2>Real evidence belongs on your own computer</h2><p>A browser tab has little memory and forgets everything. For real work <a href="https://github.com/xxxxxxxxxx8/EviForGe#start-it">install EviForge</a>.</p></section>
+        <section><h2>What is missing in this demo</h2><p>The YARA rules, which look for known malware. YARA has no version for browsers. All other modules run.</p></section>
+      </div>
+    </main>
+    <footer class="page"><p>Python comes to the browser through <a href="https://pyodide.org">Pyodide</a>. <a href="program/licences.txt">Licences of all parts</a></p></footer>
+  </div>
+  <div id="case">
+    <header class="notice">
+      <p id="news" role="status"></p>
+      <div class="buttons"><button type="button" class="quiet" id="back">Front page</button><a class="button small" href="https://github.com/xxxxxxxxxx8/EviForGe#start-it">Install EviForge</a></div>
+    </header>
+  </div>
 </body>
 </html>
