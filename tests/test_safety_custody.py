@@ -90,6 +90,6 @@ def test_a_file_that_could_not_be_added_leaves_nothing(client: TestClient, case:
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(shutil, "copyfile", half)
-    assert client.post(f"/api/cases/{case}/evidence/upload", files={"file": ("mail.txt", b"hello")}).status_code == 500
+    assert client.post(f"/api/cases/{case}/evidence/upload", files={"file": ("mail.txt", b"hello")}).status_code == 507
     assert list((load_settings().vault_dir / case / "evidence").iterdir()) == []
     assert client.get(f"/api/cases/{case}/evidence").json() == []
