@@ -192,6 +192,21 @@ class DesktopBackend(Workspace):
             case, _ = open_sample(db, self.settings, actor=self.user)
             return self._case(case)
 
+    def add_all(self, case_id: str, files: list[Path]) -> list[str]:
+        """Add and examine every file that can be read. The answer says what is wrong with the others."""
+        added, problems = [], []
+        try:
+            for path in files:
+                try:
+                    if path.is_dir():
+                        raise Problem(f"{path.name} is a folder. Take the files in it, or pack it into an archive first.")
+                    added.append(self.add(case_id, path)["id"])
+                except Problem as problem:
+                    problems.append(str(problem))
+        finally:
+            self.examine(case_id, added)
+        return problems
+
     def files(self, case_id: str, evidence_id: str | None = None) -> list[dict[str, Any]]:
         """What the modules wrote: recovered files first, then their results."""
         root, found = self.folder(case_id) / "artifacts", []
