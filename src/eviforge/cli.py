@@ -599,7 +599,7 @@ def run_api(
         add(f"Port busy: http://{host}:{port}")
         _stop_with("Use: `eviforge api --port 8001` or stop the existing process.", 1)
     os.environ.update(EVIFORGE_BIND_HOST=host, EVIFORGE_BIND_PORT=str(port))
-    uvicorn.run("eviforge.api.main:app", host=host, port=port, reload=False, log_level="info")
+    uvicorn.run("eviforge.api.main:app", host=host, port=port, proxy_headers=os.getenv("EVIFORGE_TRUST_PROXY") == "1", reload=False, log_level="info")
 
 
 # Accounts
