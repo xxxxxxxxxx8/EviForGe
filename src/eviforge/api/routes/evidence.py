@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import unicodedata
 import uuid
 from collections import Counter
 from datetime import datetime, timezone
@@ -84,9 +85,9 @@ def ingest_evidence(request: Request, case: TheCase, wanted: IngestRequest, db: 
 
 
 def _upload_name(raw: str | None) -> str:
-    """The name the analyst's file had, without folders, control characters or an extreme length."""
+    """The name the analyst's file had, without folders, control characters or an extreme length. Invisible characters stay, because they may be a trick that a module warns about."""
     name = Path((raw or "").replace("\\", "/")).name
-    name = "".join(char for char in name if char.isprintable())
+    name = "".join(char for char in name if unicodedata.category(char) != "Cc")
     name = name.encode("utf-8", "ignore")[-200:].decode("utf-8", "ignore").strip()
     return "" if name in {".", ".."} else name
 
