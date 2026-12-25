@@ -29,6 +29,20 @@ SERIOUS = {"writes into other programs", "reads the keyboard", "steals saved pas
 MACHINES = {0x14C: "32-bit Intel", 0x8664: "64-bit Intel", 0xAA64: "64-bit ARM", 0x1C0: "ARM", 0x1C4: "ARM", 3: "32-bit Intel", 62: "64-bit Intel", 40: "ARM", 183: "64-bit ARM", 8: "MIPS", 20: "PowerPC", 243: "RISC-V"}
 
 
+def build_date(stamp: int, checksum: bool, net: bool) -> tuple[str | None, str]:
+    """When a program was built, or why its date field does not say it. The C# compiler marks a checksum by setting the highest bit."""
+    date = moment(stamp) if stamp else None
+    if not date:
+        return None, "The date field is empty."
+    if checksum or net and stamp >> 31:
+        return None, "The date field holds a checksum. The program was built so that the same source always gives the same file."
+    if stamp == 0x2A425E19:
+        return None, "Old versions of Delphi write the same day in 1992 into every program."
+    if stamp > datetime.now(timezone.utc).timestamp() + 86400 or date < "1993":
+        return None, f"The date field says {date[:10]}, which cannot be right. Some build tools write a checksum there."
+    return date, ""
+
+
 def abilities_of(functions: list[str]) -> dict[str, list[str]]:
     found = {}
     for ability, pattern in ABILITIES.items():
@@ -63,11 +77,9 @@ class ProgramModule(FileModule):
         if serious:
             level = "high" if len(serious) > 1 or "steals saved passwords" in serious else "medium"
             findings.append(finding(f"{path.name} {serious[0]}", level, "Judging by the functions it uses, it " + ", ".join(able) + ".", where=", ".join(able[serious[0]][:4])))
-        built = seen.get("built")
-        if built and built > datetime.now(timezone.utc).isoformat():
-            findings.append(finding(f"{path.name} claims to come from the future", "low", f"Its build date is {built[:10]}, so somebody changed it.", where="build date"))
-        events = [event(built, f"{path.name} was built", "file")] if built and "1995" < built < datetime.now(timezone.utc).isoformat() else []
-        return {"summary": f"{seen['machine']} {kind.name}" + (f", built {built[:10]}" if events else "") + (f": {', '.join(list(able)[:3])}" if able else ""), **seen, "findings": findings, "events": events}
+        built = seen["built"]
+        events = [event(built, f"{path.name} was built", "file")] if built else []
+        return {"summary": f"{seen['machine']} {kind.name}" + (f", built {built[:10]}" if built else "") + (f": {', '.join(list(able)[:3])}" if able else ""), **seen, "findings": findings, "events": events}
 
     @staticmethod
     def windows(path: Path) -> dict[str, Any]:
@@ -91,12 +103,13 @@ class ProgramModule(FileModule):
                 for info in group:
                     for table in getattr(info, "StringTable", []):
                         about.update({key.decode("utf-8", "replace"): short(value.decode("utf-8", "replace"), 200) for key, value in table.entries.items()})
-            stamp = program.FILE_HEADER.TimeDateStamp
+            folders = program.OPTIONAL_HEADER.DATA_DIRECTORY
+            built, note = build_date(program.FILE_HEADER.TimeDateStamp, any(entry.struct.Type == 16 for entry in getattr(program, "DIRECTORY_ENTRY_DEBUG", [])), len(folders) > 14 and bool(folders[14].VirtualAddress))
             security = program.OPTIONAL_HEADER.DATA_DIRECTORY[4]
             overlay = program.get_overlay_data_start_offset()
             exports = [item.name.decode("latin-1") for item in getattr(getattr(program, "DIRECTORY_ENTRY_EXPORT", None), "symbols", []) if item.name]
             return {"machine": MACHINES.get(program.FILE_HEADER.Machine, "Unknown"), "kind": "library" if program.is_dll() else "driver" if program.is_driver() else "program",
-                    "window": program.OPTIONAL_HEADER.Subsystem == 2, "built": moment(stamp) if stamp else None, "about": about, "signature_inside": bool(security.VirtualAddress and security.Size),
+                    "window": program.OPTIONAL_HEADER.Subsystem == 2, "built": built, "build_note": note, "about": about, "signature_inside": bool(security.VirtualAddress and security.Size),
                     "extra_data": path.stat().st_size - overlay if overlay else 0, "fingerprint": program.get_imphash(), "sections": sections, "libraries": libraries, "gives": exports[:300], "abilities": abilities_of(functions)}
 
     @staticmethod
