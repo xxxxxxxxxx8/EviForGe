@@ -29,7 +29,12 @@ jobs:
       - name: Install
         run: python -m pip install ".[test]"
       - name: Test
-        run: python -m pytest -n auto
+        shell: bash
+        run: python -m pytest -n auto -rfE | tee result.txt
+
+      - name: Name the tests that failed
+        if: failure()
+        run: grep -E '^(FAILED|ERROR)' result.txt | head -20 | sed 's/^/::error::/'
 
   wheel:
     name: Wheel
