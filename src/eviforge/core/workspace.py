@@ -240,12 +240,15 @@ class Workspace:
             more = {"evidence_id": evidence_id} if evidence_id else {}
             left = {} if options else self._left(db, case_id, evidence_id)
             jobs = [left.get(name) or enqueue_job(db, self.settings, case_id, name, {**(options or {}), **more, "actor": self.user}) for name in modules]
+            # Their first owner may still be there. The mark tells it that somebody else counts on them, too.
+            db.query(Job).filter(Job.id.in_([left[name].id for name in modules if name in left])).update({Job.rq_job_id: OURS + "shared:" + Job.id}, synchronize_session=False)
+            db.commit()
             if chosen:
                 for job in jobs:
                     self.note_down(db, "job.enqueue", case_id=case_id, evidence_id=evidence_id, job_id=job.id, custody=True, module=job.tool_name)
             elif jobs:
                 self.note_down(db, "evidence.examine", case_id=case_id, evidence_id=evidence_id, custody=True, modules=modules)
-            return [{"id": job.id, "module": job.tool_name, "evidence_id": evidence_id, "ours": (job.rq_job_id or "").startswith(OURS), "new": job not in left.values()} for job in jobs]
+            return [{"id": job.id, "module": job.tool_name, "evidence_id": evidence_id, "ours": (job.rq_job_id or "").startswith(OURS)} for job in jobs]
 
     def run(self, jobs: list[dict[str, Any]], tell: Callable[[dict[str, Any]], None] = lambda job: None) -> list[dict[str, Any]]:
         """Run jobs here, several at once, and come back when all of them are done. Every job is passed on with its status, summary and error."""
@@ -297,14 +300,14 @@ class Workspace:
                 "error": row.error_message, "findings": about.get("findings", 0), "output_files": json.loads(row.output_files_json or "[]")}
 
     def _give_up(self, jobs: list[dict[str, Any]]) -> None:
-        """After Ctrl+C nobody works on these any more. What had not begun is taken back, so that examining goes on there later. What another command wrote down or works on stays."""
-        new = {job["id"] for job in jobs if job["new"]}
+        """After Ctrl+C nobody works on these any more. What had not begun is taken back, so that examining goes on there later. What another command shares or works on stays."""
+        from eviforge.core.jobs import OURS
+
         with self.session() as db:
-            for row in db.query(Job).filter(Job.id.in_([job["id"] for job in jobs]), Job.status.in_(BUSY)).all():
-                if row.status == JobStatus.PENDING:
-                    if row.id in new:
-                        db.delete(row)
-                    continue
+            listed = db.query(Job).filter(Job.id.in_([job["id"] for job in jobs]))
+            listed.filter(Job.status == JobStatus.PENDING, Job.rq_job_id == OURS + Job.id).delete(synchronize_session=False)
+            db.commit()
+            for row in listed.filter(Job.status == JobStatus.RUNNING).all():
                 with at_work(self.settings, row) as free:
                     if free is not False:
                         give_up(db, self.settings, row, "Somebody stopped this. Start it again.")
