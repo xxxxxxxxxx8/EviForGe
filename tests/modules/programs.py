@@ -36,5 +36,25 @@ def pe(*, date: int = 1_700_000_000, reproducible: bool = False, net: bool = Fal
     head += b"PE\0\0" + struct.pack("<HHIIIHH", machine, len(parts), date, at if texts else 0, 0, 240, 0x22)
     head += struct.pack("<HBBIIIIIQIIHHHHHHIIIIHHQQQQII", 0x20B, 14, 0, 512, 0, 0, base, base, 0x140000000, 4096, 512, 6, 0, 0, 0, 6, 0, 0, place, 0x400, 0, 3, 0, 1 << 20, 4096, 1 << 20, 4096, 0, 16)
     head += b"".join(struct.pack("<II", *folder) for folder in folders)
-    head += b"".join(struct.pack("<8sIIIIIIHHI", title, size, where, len(raw), start, 0, 0, 0, 0, 0x60000020) for title, size, where, raw, start in parts)
+    head += b"".join(struct.pack("<8sIIIIIIHHI", title, size, where, len(raw), start, 0, 0, 0, 0, 0x40000040 if title in (b".rsrc", b".data") else 0x60000020) for title, size, where, raw, start in parts)
     return head.ljust(0x400, b"\0") + b"".join(raw for _, _, _, raw, _ in parts) + (struct.pack("<I", len(texts) + 4) + texts if texts else b"")
+
+
+def elf(*, libraries: tuple[str, ...] = ("libc.so.6",), functions: tuple[str, ...] = ("puts",), wide: bool = True, order: str = "<", machine: int = 62) -> bytes:
+    """A Linux program with nothing but what the system needs to start it. It has no table of sections, just like packed programs."""
+    home, size = 0x400000, 64 + 3 * 56 if wide else 52 + 3 * 32
+    texts, body = b"\0", b"/lib/ld.so\0\0"
+    places = {}
+    for name in (*libraries, *functions):
+        places[name], texts = len(texts), texts + name.encode() + b"\0"
+    symbols = b"".join(struct.pack(order + "IBBHQQ", at, 18, 0, 0, 0, 0) if wide else struct.pack(order + "IIIBBH", at, 0, 0, 18, 0, 0) for at in (0, *(places[name] for name in functions)))
+    symbols_at = size + len(body)
+    texts_at = symbols_at + len(symbols)
+    rows = [*((1, places[name]) for name in libraries), (5, home + texts_at), (6, home + symbols_at), (0, 0)]
+    dynamic, dynamic_at = b"".join(struct.pack(order + ("qQ" if wide else "iI"), *row) for row in rows), texts_at + len(texts)
+    whole = dynamic_at + len(dynamic)
+    head = b"\x7fELF" + bytes([2 if wide else 1, 1 if order == "<" else 2, 1]) + bytes(9)
+    head += struct.pack(order + ("HHIQQQIHHHHHH" if wide else "HHIIIIIHHHHHH"), 3, machine, 1, home, 64 if wide else 52, 0, 0, 64 if wide else 52, 56 if wide else 32, 3, 0, 0, 0)
+    for kind, start, length in ((3, size, len(body)), (1, 0, whole), (2, dynamic_at, len(dynamic))):
+        head += struct.pack(order + "IIQQQQQQ", kind, 5, start, home + start, 0, length, length, 1) if wide else struct.pack(order + "8I", kind, start, home + start, 0, length, length, 5, 1)
+    return head + body + symbols + texts + dynamic
