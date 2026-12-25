@@ -12,6 +12,7 @@ from eviforge.config import Settings
 from eviforge.core.custody import append_entry, log_action
 from eviforge.core.indexer import remember_values, watch
 from eviforge.core.models import Evidence
+from eviforge.core.workspace import storable
 from eviforge.modules.kinds import recognise
 
 BLOCK = 1 << 20
@@ -52,7 +53,7 @@ def ingest_file(
     """Copy a file into the vault, prove that the copy is identical, and write down who did it. If any of it fails, nothing stays behind."""
     if not source_path.exists():
         raise FileNotFoundError(f"Source file not found: {source_path}")
-    filename = filename or source_path.name
+    filename = storable(filename or source_path.name)
     number = str(uuid.uuid4())
     folder = settings.vault_dir / case_id / "evidence" / number
     folder.mkdir(parents=True, exist_ok=True)
