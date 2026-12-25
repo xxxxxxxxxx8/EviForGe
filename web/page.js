@@ -1,44 +1,63 @@
 const find = id => document.getElementById(id);
 const frame = document.querySelector('iframe');
 const id = crypto.randomUUID().slice(0, 8);
-const address = `${new URL('.', location).pathname}run/${id}`;
+const TROUBLE = {
+  blocked: 'This window blocks service workers, and the demo needs one. Try a normal window instead of a private one.',
+  download: 'The program did not arrive completely. Check your connection or your blocker, then reload.',
+  python: 'The program does not start in this browser. Try a current version of Firefox, Chrome, Edge or Safari.',
+  broken: 'The demo has stopped. Most likely a file was too large for the memory of a browser tab. Reload to start afresh.',
+};
+let python;
 
-function fail(why) {
+const say = text => { find('step').textContent = text; };
+
+function fail(reason, why = '') {
+  python?.terminate();
+  frame.hidden = true;
+  find('start').hidden = false;
   find('start').classList.add('failed');
-  find('step').textContent = why;
+  say(`${TROUBLE[reason]} ${why}`);
+}
+
+/** Somebody who was here before still has the service worker of that day, and it may speak another language. So wait for the one that belongs to this page. */
+async function serve() {
+  const { installing, waiting, active } = await navigator.serviceWorker.register(`sw.js?${import.meta.url.split('/').at(-2)}`);
+  const ours = installing ?? waiting ?? active;
+  await new Promise((done, stop) => {
+    const look = () => ours.state === 'activated' ? done() : ours.state === 'redundant' && stop(new TypeError('some files are missing'));
+    ours.onstatechange = look;
+    look();
+  });
 }
 
 async function start() {
-  if (!navigator.serviceWorker) {
-    return fail('This window blocks service workers, and the demo needs one. Try a normal window instead of a private one.');
-  }
-  await navigator.serviceWorker.register('sw.js');
-  await navigator.serviceWorker.ready;
-
-  const python = new Worker('worker.js', { type: 'module' });
-  python.onerror = () => fail('Python could not be downloaded. Check your connection or your blocker, then reload.');
-  python.onmessage = ({ data }) => {
-    if (data.step) find('step').textContent = data.step;
-    if (data.failed) fail(data.failed);
-    if (data.ready) {
-      localStorage.setItem('eviforge_access_token', data.ready.token);
-      frame.src = data.ready.page;
+  if (!navigator.serviceWorker) return fail('blocked');
+  const served = serve();
+  python = new Worker(new URL('worker.js', import.meta.url), { type: 'module', name: id });
+  python.onerror = event => fail('python', event.message);
+  python.onmessage = async ({ data }) => {
+    if (data.total) say(data.arrived < data.total ? `${(data.arrived / 1e6).toFixed(1)} of ${(data.total / 1e6).toFixed(1)} MB` : 'Starting Python');
+    if (data.preparing) say('Laying out the evidence');
+    if (data.trouble) fail(data.trouble, data.why);
+    if (data.first) {
+      await served;
+      frame.src = data.first;
     }
   };
-  python.postMessage({ address });
 
   navigator.serviceWorker.onmessage = ({ data, ports: [port] }) => {
-    if (data.id === id) python.postMessage(data, [port, data.body]);
-    else port.postMessage(null);
+    port.postMessage(data.id === id);
+    if (data.id === id) python.postMessage(null, [port]);
   };
+  await served;
 }
 
 frame.addEventListener('load', () => {
   const { pathname } = frame.contentWindow.location;
-  if (!pathname.startsWith(address)) return;
+  if (!pathname.includes(`/run/${id}/`)) return;
   find('start').hidden = true;
   frame.hidden = false;
   document.body.classList.toggle('signed-out', pathname.endsWith('/web/login'));
 });
 
-start().catch(error => fail(error.message));
+start().catch(error => fail(error.name === 'TypeError' ? 'download' : 'blocked', error.message));

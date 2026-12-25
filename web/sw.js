@@ -1,39 +1,56 @@
-// Every address under run/<id>/ belongs to one open tab. This asks that tab's Python for the answer.
-const home = new URL(registration.scope);
+/* Passes everything under run/ on to the Python in the tab it belongs to, and keeps the files of this site for the next visit. */
+const files = []; // pack.py fills in what every visit needs
+const later = []; // and what the page and its worker keep by themselves, once they have it
+const home = new URL('./', location).href;
+const MOST = 50;
 
-addEventListener('install', () => skipWaiting());
-addEventListener('activate', event => event.waitUntil(clients.claim()));
+oninstall = event => {
+  skipWaiting();
+  // The pages have no version in their address, so an old copy has to be ruled out.
+  event.waitUntil(caches.open('eviforge').then(cache => cache.addAll(files.map(name => new Request(name, { cache: name.includes('/') ? 'default' : 'no-cache' })))));
+};
 
-addEventListener('fetch', event => {
-  const { origin, pathname } = new URL(event.request.url);
-  const [address, id] = pathname.match(/^.*?\/run\/(\w+)(?=\/)/) ?? [];
-  if (id && origin === home.origin && pathname.startsWith(`${home.pathname}run/`)) {
-    event.respondWith(answer(id, address, event.request));
-  }
-});
+onactivate = event => event.waitUntil((async () => {
+  await clients.claim();
+  const cache = await caches.open('eviforge'), current = new Set([...files, ...later].map(name => home + name));
+  for (const { url } of await cache.keys()) if (!current.has(url)) await cache.delete(url);
+})());
 
-async function answer(id, address, request) {
-  const { pathname, search } = new URL(request.url);
-  const question = {
-    id,
-    method: request.method,
-    path: pathname.slice(address.length) + search,
-    headers: [...request.headers],
-    body: await request.arrayBuffer(),
-  };
-  const tabs = (await clients.matchAll({ type: 'window', includeUncontrolled: true }))
-    .filter(({ url }) => !url.startsWith(`${home}run/`));
-  const reply = await Promise.any(tabs.map(tab => ask(tab, question))).catch(() => null);
-  if (!reply) return Response.redirect(home);
-  if (reply.headers.location) return Response.redirect(new URL(reply.headers.location, home), reply.status);
-  const { status, headers } = reply;
-  return new Response([204, 304].includes(status) ? null : reply.body, { status, headers });
+onfetch = event => {
+  const { request } = event;
+  if (!request.url.startsWith(home)) return;
+  const [, id, path = '/'] = request.url.slice(home.length).match(/^run\/(\w+)(\/[^#]*)?/) ?? [];
+  if (id) event.respondWith(ask(request, id, path));
+  else if (request.mode === 'navigate') event.respondWith(fetch(request.url, { cache: 'no-cache' }).catch(() => caches.match('index.html')));
+  else if (request.method === 'GET') event.respondWith(caches.match(request).then(kept => kept ?? fetch(request)));
+};
+
+/** Every open tab hears the name. The one that carries it hands over a line to its Python, the others say no, and a tab that sleeps says nothing. */
+async function reach(id) {
+  const tabs = (await clients.matchAll({ type: 'window', includeUncontrolled: true })).filter(({ url }) => !url.includes('/run/'));
+  return Promise.any(tabs.map(tab => new Promise((found, not) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = ({ data }) => data ? found(port1) : not();
+    tab.postMessage({ id }, [port2]);
+    setTimeout(not, 5000);
+  }))).catch(() => {});
 }
 
-function ask(tab, question) {
-  const { port1, port2 } = new MessageChannel();
-  return new Promise((resolve, reject) => {
-    port1.onmessage = ({ data }) => (data ? resolve(data) : reject());
-    tab.postMessage(question, [port2]);
+const refuse = (status, detail) => Response.json({ detail }, { status });
+
+async function ask(request, id, path) {
+  const sent = ['GET', 'HEAD'].includes(request.method) ? null : await request.blob();
+  if (sent?.size > MOST * 1e6) return refuse(413, `this demo takes files up to ${MOST} MB, because a browser tab has little memory. EviForge on your own computer takes larger ones.`);
+  const port = await reach(id);
+  if (!port && request.mode === 'navigate') {
+    const page = await (await caches.match('404.html')).text();
+    return new Response(page.replaceAll('/EviForGe/', new URL(home).pathname), { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } });
+  }
+  if (!port) return refuse(503, 'The tab with this demo is closed or asleep.');
+  const question = { method: request.method, path, headers: [...request.headers], body: await sent?.arrayBuffer() };
+  const { status, headers, body } = await new Promise(done => {
+    port.onmessage = ({ data }) => done(data);
+    port.postMessage(question, question.body ? [question.body] : []);
   });
+  return headers.location ? Response.redirect(new URL(headers.location, home), status) : new Response([204, 304].includes(status) ? null : body, { status, headers });
 }
