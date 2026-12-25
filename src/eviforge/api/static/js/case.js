@@ -4,7 +4,7 @@ import * as custody from './case/custody.js';
 import * as exhibits from './case/exhibits.js';
 import * as files from './case/files.js';
 import * as findings from './case/findings.js';
-import { TABS, ask, chosen, forget, here, look, move, readAddress } from './case/here.js';
+import { TABS, ask, chosen, failures, forget, here, look, move, readAddress } from './case/here.js';
 import * as links from './case/links.js';
 import * as scale from './case/scale.js';
 import * as search from './case/search.js';
@@ -67,7 +67,12 @@ async function drawCount() {
   fill(tabs.findings, 'Findings ', number > 0 && make('b', {}, number.toLocaleString('en')));
 }
 
-const drawRest = () => Promise.all([scale.draw(true), card.draw(), drawCount()]);
+async function markUnfinished() {
+  here.unfinished = new Set((await failures()).map(({ evidence_id }) => evidence_id));
+  exhibits.draw();
+}
+
+const drawRest = () => Promise.all([scale.draw(true), card.draw(), drawCount(), markUnfinished()]);
 
 /** Fetch everything anew after somebody changed something. A view that has already put itself right says so. */
 async function changed(itself) {

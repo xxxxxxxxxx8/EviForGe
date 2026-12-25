@@ -18,7 +18,7 @@
         <section class="sheet padded">
           <h2>Audit log</h2>
           <p class="soft">What everyone did most recently, across all cases. Nothing can be removed from this list here.</p>
-          <table class="log stack" id="audit"><thead><tr><th>Time (UTC)</th><th>Who</th><th>What</th></tr></thead><tbody>
+          <table class="log" id="audit"><thead><tr><th>Time (UTC)</th><th>Who</th><th>What</th></tr></thead><tbody>
             {% for row in log %}
             <tr{% if loop.index > 20 %} hidden{% endif %}><td class="when soft">{{ row.time | clock }}</td><td title="{{ "From " ~ row.ip if row.ip else "" }}">{{ row.who }}</td><td title="{{ row.action }}">{{ row.what }}{% if row.case %}, <a href="/web/cases/{{ row.case_id }}"><bdi>{{ row.case }}</bdi></a>{% endif %}</td></tr>
             {% endfor %}

@@ -25,7 +25,8 @@ function inOneLine(name) {
 
 const state = item => {
   const worst = LEVELS.find(name => item.findings[name]);
-  return worst ? levelsInWords({ [worst]: item.findings[worst] }) : item.examined ? 'Nothing found' : 'Not examined';
+  if (worst) return levelsInWords({ [worst]: item.findings[worst] });
+  return here.unfinished.has(item.id) ? make('span', { class: 'worst', data: { worst: 'high' } }, 'Not finished') : item.examined ? 'Nothing found' : 'Not examined';
 };
 
 function tile(item) {

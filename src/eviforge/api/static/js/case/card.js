@@ -1,5 +1,5 @@
 import { LEVELS, api, base, busy, bytes, clock, copy, count, fill, find, formWindow, go, isAdmin, levelsInWords, make, marker, mayEdit, named, save, say, trouble } from '../base.js';
-import { ask, chosen, here, id, know, move, openFile } from './here.js';
+import { ask, chosen, failures, here, id, know, move, openFile } from './here.js';
 
 const card = find('card').querySelector('.card');
 const [title, content] = card.children;
@@ -58,16 +58,14 @@ function measure(done, all) {
 }
 
 async function wholeCase() {
-  const [{ findings, levels }, threads, custody, jobs] = await Promise.all([know('/findings'), know('/threads'), know('/custody'), know('/jobs')]);
+  const [{ findings, levels }, threads, custody, failed] = await Promise.all([know('/findings'), know('/threads'), know('/custody'), failures()]);
   const judged = findings.filter(({ status }) => status !== 'open').length;
-  const latest = new Map(jobs.toReversed().map(job => [`${job.evidence_id} ${job.module}`, job]));
-  const failed = [...latest.values()].filter(({ status }) => status === 'FAILED');
   const number = ({ evidence_id }) => here.exhibits.find(item => item.id === evidence_id)?.number;
   const to = (tab, text) => make('button', { type: 'button', class: 'link', data: { key: `to-${tab}` }, onclick: () => move({ tab, q: '' }) }, text);
   const size = here.exhibits.reduce((sum, item) => sum + item.size, 0);
   return [
     make('section', {}, make('h2', {}, 'The whole case'), make('p', {}, here.exhibits.length ? `${count(here.exhibits.length, 'exhibit')}, ${bytes(size)}` : 'No evidence yet'),
-      here.exhibits.length > 0 && make('p', { class: 'soft' }, 'Choose a marker to look at one exhibit alone.')),
+      here.exhibits.length > 0 && make('p', { class: 'soft' }, here.exhibits.length > 1 ? 'Choose a marker to look at one exhibit alone.' : 'Choose the marker to see its hashes and results.')),
     findings.length > 0 && make('section', {}, make('h3', {}, 'Findings'), measure(judged, findings.length), make('p', {}, `${judged.toLocaleString('en')} of ${count(findings.length, 'finding')} judged`), LEVELS.some(name => levels[name]) && make('p', {}, levelsInWords(levels))),
     threads.length > 0 && make('section', {}, make('h3', {}, 'Connections'), make('p', {}, to('links', count(threads.length, 'value')), threads.length === 1 ? ' turns up in more than one exhibit' : ' turn up in more than one exhibit')),
     failed.length > 0 && make('section', {}, make('h3', {}, 'Did not finish'), make('ul', { class: 'results' }, failed.slice(0, 6).map(job => make('li', {}, marker(number(job), look => move({ exhibit: look })), ' ', make('a', { href: `${base}/web/jobs/${job.id}` }, job.module)))), failed.length > 6 && make('p', { class: 'soft' }, `and ${failed.length - 6} more`)),

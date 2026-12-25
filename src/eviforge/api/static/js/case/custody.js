@@ -30,5 +30,5 @@ export async function show(stage) {
       : [make('span', { class: 'worst', data: { worst: 'critical' } }, 'The chain is broken.'), ` An entry was changed or removed: ${reason}.`]),
     last && make('p', { class: 'soft' }, 'Write down the hash of the last entry somewhere else, and nobody can swap the whole log unnoticed.'),
     last && make('button', { type: 'button', class: 'hash', title: 'Copy', 'aria-label': `Copy the last hash ${last}`, onclick: () => copy(last) }, last)),
-  make('table', { class: 'log stack' }, make('thead', {}, make('tr', {}, ['Time (UTC)', 'Who', 'What'].map(text => make('th', {}, text)))), body), make('p', { class: 'buttons' }, more));
+  make('table', { class: 'log' }, make('thead', {}, make('tr', {}, ['Time (UTC)', 'Who', 'What'].map(text => make('th', {}, text)))), body), make('p', { class: 'buttons' }, more));
 }
