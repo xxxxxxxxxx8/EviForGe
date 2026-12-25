@@ -103,7 +103,7 @@ def closest(events: list[dict[str, Any]], findings: list[dict[str, Any]]) -> lis
         try:
             date = datetime.fromisoformat(item["time"] or "").replace(tzinfo=None)
             windows.append(((date - AROUND).isoformat(), (date + AROUND).isoformat()))
-        except ValueError:
+        except (OverflowError, ValueError):
             continue
     # Sorted once, so that every event only has to look at the last window that is open by then.
     starts, ends = [start for start, _ in sorted(windows)], list(accumulate((end for _, end in sorted(windows)), max))

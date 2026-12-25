@@ -49,15 +49,16 @@ def lines_of(path: Path) -> Iterator[str]:
 
 
 def syslog_time(match: re.Match, last: datetime) -> datetime | None:
-    """Old syslog leaves out the year. The newest one that is not after the file itself has to be right."""
+    """Old syslog leaves out the year. The newest one that has this day and is not after the file itself has to be right."""
     try:
         if match[6]:
             date = datetime.fromisoformat(match[6].replace(",", "."))
-            return date if date.tzinfo else date.replace(tzinfo=timezone.utc)
+            return date.astimezone(timezone.utc) if date.tzinfo else date.replace(tzinfo=timezone.utc)
         parts = MONTHS[match[1]], int(match[2]), int(match[3]), int(match[4]), int(match[5])
-        date = datetime(last.year, *parts, tzinfo=timezone.utc)
-        return date if date <= last + timedelta(days=2) else date.replace(year=last.year - 1)
-    except (KeyError, ValueError):
+        every = 4 if parts[:2] == (2, 29) else 1
+        date = datetime(last.year - last.year % every, *parts, tzinfo=timezone.utc)
+        return date if date - last <= timedelta(days=2) else date.replace(year=date.year - every)
+    except (KeyError, OverflowError, ValueError):
         return None
 
 
@@ -69,8 +70,9 @@ class LogsModule(FileModule):
         return kind.family == "log"
 
     def look(self, path: Path, out: Path, max_lines: int = 5_000_000, **options) -> dict[str, Any]:
-        last = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-        system, web, total = [], [], 0
+        changed = moment(path.stat().st_mtime)
+        last = datetime.fromisoformat(changed) if changed else datetime.now(timezone.utc)
+        system, web, total, guessed = [], [], 0, False
         for total, line in enumerate(lines_of(path), 1):
             if total > max_lines:
                 break
@@ -78,6 +80,7 @@ class LogsModule(FileModule):
                 web.append(match)
             elif match := SYSLOG.match(line):
                 system.append((syslog_time(match, last), match[7], match[8], match[9]))
+                guessed = guessed or not changed and bool(match[1])
         if not system and not web:
             raise Skip("No lines of a log that this module knows")
         findings, events, seen = [], [], {}
@@ -85,6 +88,9 @@ class LogsModule(FileModule):
             seen["system"] = self.system(system, findings, events)
         if web:
             seen["web"] = self.web(web, findings, events)
+        if guessed:
+            findings.append(finding("The year in this log is a guess", "low", "The lines leave out the year, and the date of the file, which would tell it, is impossible. "
+                                    "So the newest year that fits was taken. Such a date means damage, or somebody who changed it.", where=path.name))
         known = len(system) + len(web)
         summary = f"{count(total, 'line')}, {count(len(findings), 'thing')} worth a look" if findings else f"{count(total, 'line')}, nothing unusual"
         return {"summary": summary, "lines": total, "understood": known, **seen, "findings": findings, "events": sorted(events, key=lambda item: item["time"] or "")}
@@ -126,7 +132,7 @@ class LogsModule(FileModule):
             inside = next((login for login in logins if login["from"] == source and login["at"] and times and login["at"] >= times[0]), None)
             if inside:
                 before = sum(1 for time, _ in tries if time and time <= inside["at"])
-                after = [item for item in commands if item["user"] == inside["user"] and item["at"] and inside["at"] <= item["at"] <= inside["at"] + timedelta(hours=6)]
+                after = [item for item in commands if item["user"] == inside["user"] and item["at"] and timedelta(0) <= item["at"] - inside["at"] <= timedelta(hours=6)]
                 more = f" Then {inside['user']} ran as {after[0]['as']}: {short(after[0]['command'], 100)}" if after else ""
                 findings.append(finding(
                     f"{source} got in as {inside['user']} after {count(before, 'wrong password')}", "critical",

@@ -197,7 +197,7 @@ def people(message: Message, name: str) -> list[tuple[str, str]]:
 def when(text: str) -> str | None:
     try:
         return moment(parsedate_to_datetime(text.rsplit(";", 1)[-1].strip()))
-    except (TypeError, ValueError, IndexError):
+    except (TypeError, ValueError, IndexError, OverflowError):
         return None
 
 
